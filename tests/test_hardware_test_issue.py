@@ -9,7 +9,9 @@ check."""
 import json
 import os
 import re
+import tempfile
 import unittest
+from pathlib import Path
 
 from workflow_script import OWNER, REPO, ROOT, run_script, step_script
 
@@ -44,11 +46,24 @@ def min_driver():
     return re.search(r"^MIN_DRIVER_MAJOR=(\d+)$", INSTALL_SH.read_text(), re.M).group(1)
 
 
-def render(run="80", open_issues=(), existing_labels=()):
+def render(run="80", open_issues=(), existing_labels=(), trains=None):
+    """trains replaces the tracked list, for a channel no real train has."""
     env = dict(os.environ, RUN_NUMBER=run, MIG_MIN_DRIVER=min_driver())
-    return run_script(HARNESS, step_script("build-sysext.yml", STEP),
-                      {"open": list(open_issues),
-                       "existingLabels": list(existing_labels)}, env=env)
+    script = step_script("build-sysext.yml", STEP)
+    state = {"open": list(open_issues), "existingLabels": list(existing_labels)}
+    if trains is None:
+        return run_script(HARNESS, script, state, env=env)
+    path = "'.github/tracked-versions.json'"
+    assert script.count(path) == 1, "the step no longer reads tracked-versions.json once"
+    with tempfile.TemporaryDirectory() as tmp:
+        tracked = Path(tmp) / "tracked-versions.json"
+        tracked.write_text(json.dumps({"trains": trains}))
+        return run_script(HARNESS, script.replace(path, json.dumps(str(tracked))),
+                          state, env=env)
+
+
+PREVIEW_TRAINS = [{"key": "27", "name": "TrueNAS 27", "channel": "stable"},
+                  {"key": "28", "name": "TrueNAS 28 BETA", "channel": "preview"}]
 
 
 def open_issue(title, body="", labels=("hardware-test",), number=7):
@@ -90,13 +105,24 @@ class PerTrain(unittest.TestCase):
                          f"Hardware test: NVIDIA MIG tooling v80 | MIG-capable NVIDIA GPU, "
                          f"driver {mn}+, TrueNAS 25.10 | v80")
         self.assertEqual(self.by_train["27"]["title"],
-                         f"Preview hardware test: NVIDIA MIG tooling v80 | MIG-capable NVIDIA GPU, "
-                         f"driver {mn}+, TrueNAS 27 RC | v80")
+                         f"Hardware test: NVIDIA MIG tooling v80 | MIG-capable NVIDIA GPU, "
+                         f"driver {mn}+, TrueNAS 27 | v80")
 
     def test_labels_follow_the_channel(self):
         self.assertEqual(self.by_train["25.10"]["labels"], ["hardware-test"])
-        self.assertEqual(self.by_train["27"]["labels"], ["preview-hardware-test"])
-        self.assertEqual(sorted(l["name"] for l in self.out["labels"]),
+        self.assertEqual(self.by_train["27"]["labels"], ["hardware-test"])
+        self.assertEqual([l["name"] for l in self.out["labels"]], ["hardware-test"])
+
+    def test_preview_train_gets_the_preview_label_and_title(self):
+        out = render(trains=PREVIEW_TRAINS)
+        by_train = {re.search(r"<!-- train: (\S+) -->", i["body"]).group(1): i
+                    for i in out["issues"]}
+        self.assertEqual(by_train["27"]["labels"], ["hardware-test"])
+        self.assertEqual(by_train["28"]["labels"], ["preview-hardware-test"])
+        self.assertEqual(by_train["28"]["title"],
+                         f"Preview hardware test: NVIDIA MIG tooling v80 | MIG-capable NVIDIA GPU, "
+                         f"driver {min_driver()}+, TrueNAS 28 BETA | v80")
+        self.assertEqual(sorted(l["name"] for l in out["labels"]),
                          ["hardware-test", "preview-hardware-test"])
 
     def test_existing_labels_are_fine(self):
@@ -114,8 +140,8 @@ class PerTrain(unittest.TestCase):
 
     def test_body_tells_the_tester_which_train(self):
         body = self.by_train["27"]["body"]
-        self.assertIn("approves it for **TrueNAS 27 RC** boxes only", body)
-        self.assertIn("on a TrueNAS 27 RC box", body)
+        self.assertIn("approves it for **TrueNAS 27** boxes only", body)
+        self.assertIn("on a TrueNAS 27 box", body)
         self.assertIn("TrueNAS 25.10 has its own issue for this release", body)
         self.assertIn("cat /etc/version                       # starts with 27.", body)
         self.assertIn("`verified-train: 27`", body)
@@ -162,10 +188,9 @@ class DuplicateCheck(unittest.TestCase):
         self.assertEqual(self.trains_created(open_issue("renamed", body)), ["27"])
 
     def test_open_issue_for_tag_and_train_by_title(self):
-        title = ("Preview hardware test: NVIDIA MIG tooling v80 | MIG-capable NVIDIA GPU, "
-                 "driver 570+, TrueNAS 27 RC | v80")
-        self.assertEqual(self.trains_created(
-            open_issue(title, labels=("preview-hardware-test",))), ["25.10"])
+        title = ("Hardware test: NVIDIA MIG tooling v80 | MIG-capable NVIDIA GPU, "
+                 "driver 570+, TrueNAS 27 | v80")
+        self.assertEqual(self.trains_created(open_issue(title)), ["25.10"])
 
     def test_old_single_issue_covers_every_train(self):
         title = ("Hardware test: NVIDIA MIG tooling v80 | MIG-capable NVIDIA GPU, "
