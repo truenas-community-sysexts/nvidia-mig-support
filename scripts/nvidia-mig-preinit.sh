@@ -60,7 +60,7 @@ fi
 
 # Merge if nvidia-mig isn't currently merged (covers the symlink-was-present-but-
 # not-merged case too).
-if ! systemd-sysext list 2>/dev/null | awk '{print $1}' | grep -qx nvidia-mig; then
+if ! systemd-sysext list 2>/dev/null | awk '$1 == "nvidia-mig" {f = 1} END {exit !f}'; then
     NEED_MERGE=true
 fi
 
