@@ -218,8 +218,9 @@ print(json.dumps({"values": {"resources": {"gpus": {
 }}}}))
 ' "$PCI_SLOT" "$COMPUTE_UUID")
 
-# Query all apps and find ones with existing MIG UUID assignments
-midclt call app.query 2>/dev/null | python3 -c "
+# Remap only MIG UUIDs that no longer exist on the GPU. app.query leaves out
+# `config` unless asked via retrieve_config.
+midclt call app.query '[]' '{"extra": {"retrieve_config": true}}' 2>/dev/null | python3 -c "
 import sys, json
 
 try:
@@ -227,8 +228,7 @@ try:
 except Exception:
     sys.exit(0)
 
-pci_slot = '$PCI_SLOT'
-new_uuid = '$COMPUTE_UUID'
+current_uuids = set(sys.argv[1:])
 
 for app in apps:
     name = app.get('name', '')
@@ -243,9 +243,9 @@ for app in apps:
     for slot, slot_cfg in gpu_sel.items():
         if isinstance(slot_cfg, dict) and slot_cfg.get('uuid', ''):
             old_uuid = slot_cfg['uuid']
-            if old_uuid.startswith('MIG-') and old_uuid != new_uuid:
+            if old_uuid.startswith('MIG-') and old_uuid not in current_uuids:
                 print(f'{name}:{old_uuid}')
-" 2>/dev/null | while IFS=: read -r app_name old_uuid; do
+" "${ALL_MIG_UUIDS[@]}" 2>/dev/null | while IFS=: read -r app_name old_uuid; do
     log "Updating $app_name: $old_uuid -> $COMPUTE_UUID"
     midclt call app.update "$app_name" "$MIG_UPDATE_PAYLOAD" 2>/dev/null \
         && log "  Updated $app_name successfully" \

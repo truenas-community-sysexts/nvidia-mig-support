@@ -2,6 +2,14 @@
 
 Notable changes to nvidia-mig-support, organized by area. Starts from the post-dual-sysext refactor baseline; per-release changelog entries land here going forward.
 
+## Fix: the boot-time app remap never ran, and would have moved apps off other MIG instances
+
+`nvidia-mig-setup` is meant to point TrueNAS apps at a current MIG UUID after boot. It never did anything.
+
+- **`app.query` now asks for each app's config** (`extra.retrieve_config`). Without it middleware leaves `config` out, so the remap found no GPU assignments and `app.update` never ran at boot.
+- **Only stale UUIDs are remapped.** An app is moved to the first MIG compute instance only when its MIG UUID is not on the GPU any more. Apps assigned to any current MIG instance, not just the first, are left alone.
+- The Python filter gets the current MIG UUIDs as arguments. The PCI slot and UUID are no longer pasted into its source.
+
 ## Releases are approved per TrueNAS train, and nothing unapproved is installed
 
 A hardware test on one TrueNAS train now approves a release for that train's boxes only. The installer used to come from `main` (gated by nothing) and take GitHub's Latest release.
