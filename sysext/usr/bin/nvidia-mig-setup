@@ -118,8 +118,8 @@ log "MIG instances created successfully"
 
 # --- Remap app GPU UUIDs ---
 # All MIG profiles (including +gfx) are compute-capable.
-# MIG UUIDs change on every reboot because instances are volatile.
-# Update any TrueNAS apps that have stale MIG UUID assignments.
+# MIG UUIDs are deterministic (same GPU, same profile order), so they change
+# only with the layout. Apps on any other MIG UUID are moved to the first one.
 
 ALL_MIG_UUIDS=()
 while IFS= read -r line; do
@@ -139,27 +139,17 @@ COMPUTE_UUID="${ALL_MIG_UUIDS[0]}"
 log "First MIG UUID: $COMPUTE_UUID"
 
 # --- Update TrueNAS app GPU assignments ---
-# Wait for middleware to be ready (it may still be starting at PREINIT time).
-# Time-based so the journal shows clear elapsed seconds rather than opaque
-# "attempt N/M" counters.
-#
-# 120s (was 25s): on a real cold boot — especially right after a major TrueNAS
-# upgrade — middleware can take well over 25s to answer system.ready. When it
-# isn't ready the app-UUID remap below silently no-ops, leaving GPU apps pointed
-# at stale MIG UUIDs ("UUID Not Found"). The PREINIT timeout (300s) and the
-# preceding driver wait (60s) leave ample headroom for this longer wait.
+# Wait for middleware to be ready. Run from PREINIT this never succeeds:
+# system.ready only turns true after ix-postinit, and app.query returns no apps
+# until docker starts, which is ordered after this unit. See issue #111.
 MIDDLEWARE_TIMEOUT=120
 MIDDLEWARE_POLL_INTERVAL=5
 mid_elapsed=0
 mid_logged_initial=false
 mid_ready=false
 while [ "$mid_elapsed" -lt "$MIDDLEWARE_TIMEOUT" ]; do
-    # system.ready returns a Python-style boolean: midclt prints it as `True`
-    # (capitalized), NOT lowercase JSON `true`. A case-sensitive `grep -q true`
-    # therefore NEVER matched — so this wait always ran to its full timeout even
-    # on a fully-ready system, and the app remap below silently no-op'd (apps
-    # lost their MIG UUID pins on every boot). Match case-insensitively.
-    # (configure-mig.sh compares to the literal "True" for this same reason.)
+    # midclt prints system.ready as `True` (Python boolean), so match
+    # case-insensitively, as configure-mig.sh does.
     if mid_out=$(midclt call system.ready 2>/dev/null) && grep -qiw true <<< "$mid_out"; then
         mid_ready=true
         break

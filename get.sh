@@ -13,18 +13,19 @@
 #
 # What it does:
 #   1. Reads the TrueNAS version (midclt call system.info) and derives the
-#      train: the major version from 26 on (every 26.x release, betas
-#      included, is train 26), major.minor before that (25.10).
+#      train: the major version from 26 on (every 27.x release, RCs
+#      included, is train 27), major.minor before that (25.10).
 #   2. Lists this repo's releases and picks the newest one approved for that
 #      train. A hardware test on a train approves a release for that train
 #      only (promote.yml writes a verified-train marker into its notes). A
 #      full release with no marker predates per-train sign-off and counts for
 #      every train. Nothing else is ever installed: with no approved release
 #      for the train it stops and points at the open hardware tests.
-#   3. Downloads THAT release's install-mig-sysext.sh (or, with --uninstall,
-#      its uninstall-mig-sysext.sh) and runs it with your arguments plus
-#      --release=<tag>, so the nvidia-mig.raw the installer downloads (and
-#      verifies against its .sha256) comes from the same release. Releases
+#   3. Downloads THAT release's install-mig-sysext.sh and runs it with your
+#      arguments plus --release=<tag>, so the nvidia-mig.raw the installer
+#      downloads (and verifies against its .sha256) comes from the same
+#      release. With --uninstall it runs that release's
+#      uninstall-mig-sysext.sh with your arguments only. Releases
 #      published before get.sh carry only nvidia-mig.raw and its checksum;
 #      for those the script comes from the release's tag, which is the source
 #      that release was built from (releases and their tags are immutable
@@ -58,8 +59,8 @@ except Exception:
     return 1
 }
 
-# Train key of a TrueNAS version: the major version from 26 on (26.0.0-BETA.3
-# and 26.1.2 are both train 26), major.minor before that (25.10.7 is 25.10,
+# Train key of a TrueNAS version: the major version from 26 on (27.0.0-RC.1
+# and 27.1.2 are both train 27), major.minor before that (25.10.7 is 25.10,
 # 25.04.2.6 is 25.04). Fails on anything else.
 truenas_train_key() {
     local v="$1" major minor
@@ -142,11 +143,6 @@ if not text.strip():
 version = os.environ['VERSION']
 train = os.environ['TRAIN']
 repo = os.environ.get('REPO', '')
-# The channel (preview on a BETA/RC box, else stable) no longer decides what
-# installs: every box takes the newest release approved for its train. It
-# only picks which hardware-test issues the no-match message points at.
-vu = version.upper()
-is_preview = ('-BETA' in vu) or ('-RC' in vu)
 def preview_release(release):
     # This repo's v<N> tags carry no BETA/RC marker (one release serves every
     # train), so this never fires here; it keeps the approval gate below the
@@ -183,9 +179,10 @@ if not candidates:
             t = r.get('tag_name', '?')
             mark = ' (prerelease)' if r.get('prerelease') else ''
             print(f'  {t}{mark}', file=sys.stderr)
-    label = 'preview-hardware-test' if is_preview else 'hardware-test'
+    # Both labels: the label follows the train's channel in tracked-versions.json,
+    # not the box's version (a 27 RC box is on the stable 27 train).
     print('Open hardware tests (each issue title names its train):', file=sys.stderr)
-    print(f'  https://github.com/{repo}/issues?q=is%3Aissue+is%3Aopen+label%3A{label}', file=sys.stderr)
+    print(f'  https://github.com/{repo}/issues?q=is%3Aissue+is%3Aopen+label%3Ahardware-test%2Cpreview-hardware-test', file=sys.stderr)
     sys.exit(1)
 candidates.sort(key=published, reverse=True)
 print(candidates[0]['tag_name'], end='')
