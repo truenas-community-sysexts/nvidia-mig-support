@@ -14,7 +14,7 @@ After=systemd-sysext.service local-fs.target
 # survive a reboot, so this race is hit on every boot, not just driver swaps.
 # Matches the sibling sysexts (hailo-load.service, coral-load.service), which
 # order themselves Before=docker.service the same way. Deadlock-safe: instance
-# creation precedes this service's bounded (25s) middleware wait, and it never
+# creation precedes this service's bounded (120s) middleware wait, and it never
 # blocks boot, so docker is always released. See docs/troubleshooting.md.
 Before=docker.service
 

@@ -23,11 +23,11 @@ err=failed to create task for container: ... failed to create the automatic CDI 
     failed to get device handle from UUID: Not Found: unknown
 ```
 
-The MIG UUIDs in `nvidia-smi -L` match the apps' saved assignments exactly — so this is **not** a stale-UUID problem.
+The MIG UUIDs in `nvidia-smi -L` match the apps' saved assignments exactly, so this is **not** a stale-UUID problem.
 
-**Cause:** a boot race. MIG instances don't survive a reboot; `nvidia-mig-setup` recreates them each boot. TrueNAS apps default to `restart=unless-stopped`, so dockerd restarts the GPU containers the moment it starts — and if `docker.service` comes up before `nvidia-mig-setup` has created the instances, the container's MIG device doesn't exist yet and it crashes at task creation. Because the instances are gone on every boot, this hits **every** reboot, not just driver swaps.
+**Cause:** a boot race. MIG instances don't survive a reboot; `nvidia-mig-setup` recreates them each boot. TrueNAS apps default to `restart=unless-stopped`, so dockerd restarts the GPU containers the moment it starts. If `docker.service` comes up before `nvidia-mig-setup` has created the instances, the container's MIG device doesn't exist yet and it crashes at task creation. Because the instances are gone on every boot, this hits **every** reboot, not just driver swaps.
 
-**Fix:** `nvidia-mig-setup.service` declares `Before=docker.service` (the same convention the sibling hailo/coral sysexts use), so dockerd waits for MIG instance creation before restarting the GPU containers. If you're crashing on boot, your installed `nvidia-mig.raw` predates this fix — update and re-run the install:
+**Fix:** `nvidia-mig-setup.service` declares `Before=docker.service` (the same convention the sibling hailo/coral sysexts use), so dockerd waits for MIG instance creation before restarting the GPU containers. If you're crashing on boot, your installed `nvidia-mig.raw` predates this fix. Update and re-run the install:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/truenas-community-sysexts/nvidia-mig-support/main/get.sh | sudo bash
@@ -70,7 +70,7 @@ $ journalctl -u nvidia-mig-setup.service -b 0
 
 **Cause:** Sysext-shipped systemd units don't activate reliably via `WantedBy=multi-user.target` on TrueNAS. The unit needs to be triggered by a TrueNAS PREINIT entry instead. The install script registers this for you; if it's missing, you'll see the symptom above.
 
-**Fix:** Re-run the install — it will (re-)create the PREINIT entry:
+**Fix:** Re-run the install. It will (re-)create the PREINIT entry:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/truenas-community-sysexts/nvidia-mig-support/main/get.sh | sudo bash
@@ -83,9 +83,15 @@ sudo midclt call initshutdownscript.query | python3 -c "
 import sys, json
 for s in json.load(sys.stdin):
     cmd = (s.get('command') or '') + ' ' + (s.get('script') or '')
-    if 'nvidia-mig-setup' in cmd:
+    if 'nvidia-mig-preinit' in cmd:
         print(s)
 "
+```
+
+The entry runs `/mnt/<pool>/.config/nvidia-gpu/nvidia-mig-preinit.sh`. Each boot it re-creates the `/etc/extensions/nvidia-mig.raw` symlink and re-merges the sysext if a TrueNAS upgrade wiped them, then starts the MIG service. Its log for the current boot:
+
+```bash
+sudo journalctl -b -t nvidia-mig-preinit
 ```
 
 ## `displaymodeselector: Permission denied` (or won't run)
@@ -121,16 +127,16 @@ $ sudo midclt call docker.update '{"nvidia": false}'
 truenas_api_client.exc.ClientException: Failed connection handshake
 ```
 
-**Cause:** TrueNAS middleware is transitionally restarting. This happens when `systemd-sysext unmerge`/`merge` flaps the nvidia sysext — the middleware re-evaluates Docker's GPU state asynchronously and briefly disconnects clients. Also common in the first ~30 s after a fresh boot, before middleware has finished starting.
+**Cause:** TrueNAS middleware is transitionally restarting. This happens when `systemd-sysext unmerge`/`merge` flaps the nvidia sysext: the middleware re-evaluates Docker's GPU state asynchronously and briefly disconnects clients. Also common in the first ~30 s after a fresh boot, before middleware has finished starting.
 
-**Fix (usually nothing):** The MIG service has its own retry loop and will recover (you'll see `Waiting for TrueNAS middleware to be ready (system.ready); timeout=25s...` in the journal). For interactive `midclt` calls, wait 30–60 s and retry, or run:
+**Fix (usually nothing):** The MIG service polls `system.ready` for up to 120 s and then carries on (you'll see `Waiting for TrueNAS middleware to be ready (system.ready); timeout=120s...` in the journal). At boot that poll always runs to its limit, which is expected. For interactive `midclt` calls, wait 30-60 s and retry, or run:
 
 ```bash
 sudo midclt call system.ready
-# should return: true
+# should return: True
 ```
 
-If `system.ready` returns `true` and `midclt` calls still fail, that's a genuine middleware bug — restart it: `sudo systemctl restart middlewared`.
+If `system.ready` returns `True` and `midclt` calls still fail, that's a genuine middleware bug. Restart it: `sudo systemctl restart middlewared`.
 
 ## MIG instances don't come back after reboot
 
@@ -140,7 +146,8 @@ If `system.ready` returns `true` and `midclt` calls still fail, that's a genuine
 
 ```bash
 sudo cat /mnt/*/.config/nvidia-gpu/mig.conf
-# should contain a single line: MIG_PROFILES="14,14,14,14"  (or your chosen profile string)
+# should contain a "# Written by configure-mig.sh" comment and MIG_PROFILES="14,14,14,14"
+# (or your chosen profile string)
 ```
 
 If missing or wrong, run `configure-mig`:
@@ -156,7 +163,7 @@ If `mig.conf` looks fine but the service still didn't run, see the PREINIT troub
 
 **Symptom:** A TrueNAS app that was previously running on a MIG device now has no GPU assigned, or the assignment shows a UUID that doesn't exist in `nvidia-smi -L`.
 
-**Cause:** You changed the MIG layout (e.g. went from `14,14,14,14` to `47,47,14,14`) and the old MIG UUIDs no longer exist. The MIG service's app-remap step only remaps to the *first* available MIG UUID — apps that need a specific MIG device need to be reassigned manually.
+**Cause:** You changed the MIG layout (e.g. went from `14,14,14,14` to `47,47,14,14`) and the old MIG UUIDs no longer exist. The MIG service's app-remap step does not run at boot (docker isn't running yet, so `app.query` returns no apps), so nothing moves the apps for you.
 
 **Fix:** Re-run `configure-mig` (without `--skip-app-mapping`) so it walks through interactive app assignment:
 
@@ -170,7 +177,7 @@ Or via the TrueNAS UI: Apps → app → Edit → Resources → NVIDIA GPU → pi
 
 **Cause:** Your host's NVIDIA driver is older than 570.x. MIG support on Blackwell starts at 570.x (the driver shipped in the latest TrueNAS 25). The install script refuses by default to avoid a silent failure later.
 
-**Fix:** Install a newer driver first with [nvidia-driver-support](https://github.com/truenas-community-sysexts/nvidia-driver-support), then re-run the MIG install on top of it. Recent TrueNAS 25.10.x patches already ship 570.172.08, so an older detected version usually means an out-of-date TrueNAS — upgrading TrueNAS is the simplest fix.
+**Fix:** Install a newer driver first with [nvidia-driver-support](https://github.com/truenas-community-sysexts/nvidia-driver-support), then re-run the MIG install on top of it. Recent TrueNAS 25.10.x patches already ship 570.172.08, so an older detected version usually means an out-of-date TrueNAS, and upgrading TrueNAS is the simplest fix.
 
 If you genuinely want to try MIG on an older driver, bypass the gate:
 
