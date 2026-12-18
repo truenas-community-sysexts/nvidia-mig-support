@@ -2,7 +2,7 @@
 
 NVIDIA MIG (Multi-Instance GPU) tooling for TrueNAS hosts running an **RTX PRO 6000 Blackwell**. A single lightweight sysext provides the MIG glue; it layers on top of whatever NVIDIA driver is already on the host.
 
-If you don't know what NVIDIA MIG is then you don't need this sysext. MIG partitions the GPU into multiple isolated instances. It is not vGPU — it can only be used with containers. This release only supports TrueNAS apps (the docker service).
+If you don't know what NVIDIA MIG is then you don't need this sysext. MIG partitions the GPU into multiple isolated instances. It is not vGPU: it can only be used with containers. This release only supports TrueNAS apps (the docker service).
 
 > **The driver is a separate project.** This repo installs *only* the MIG tooling. To run a newer/specific NVIDIA driver than TrueNAS ships, install it first with [**nvidia-driver-support**](https://github.com/truenas-community-sysexts/nvidia-driver-support), then add MIG on top.
 
@@ -34,7 +34,7 @@ A release carries one payload asset, `nvidia-mig.raw`, plus its `nvidia-mig.raw.
 
 | Contents | Touches `/usr`? | Reboot? |
 | --- | --- | --- |
-| MIG setup binary, `configure-mig`, `uninstall-nvidia-mig`, `nvidia-mig-setup.service` (~8 KB, MIT) | No — symlink in `/etc/extensions/` only | No |
+| MIG setup binary, `configure-mig`, `uninstall-nvidia-mig`, `nvidia-mig-setup.service` (~8 KB, MIT) | No, symlink in `/etc/extensions/` only | No |
 
 It's `ID=_any` and contains **no kernel module and no driver libraries**, so it's driver- and kernel-agnostic: one release works across TrueNAS versions and driver versions. It merges on top of the NVIDIA driver sysext that's already present.
 
@@ -42,7 +42,7 @@ It's `ID=_any` and contains **no kernel module and no driver libraries**, so it'
 
 ### Need a newer or different driver?
 
-Install it first with [**nvidia-driver-support**](https://github.com/truenas-community-sysexts/nvidia-driver-support) — it builds the chosen NVIDIA driver on your host and swaps the stock sysext — then run the MIG install here on top of it.
+Install it first with [**nvidia-driver-support**](https://github.com/truenas-community-sysexts/nvidia-driver-support) (it builds the chosen NVIDIA driver on your host and swaps the stock sysext), then run the MIG install here on top of it.
 
 ## Prerequisites
 
@@ -67,7 +67,7 @@ curl -fsSL .../main/get.sh | sudo bash -s -- --pool=fast
 # or pass --persist-path=/mnt/fast/.config/nvidia-gpu for full control
 ```
 
-Then `sudo configure-mig` to set up your MIG layout — see [Configure MIG](#configure-mig) below.
+Then `sudo configure-mig` to set up your MIG layout; see [Configure MIG](#configure-mig) below.
 
 ### Boot-time activation
 
@@ -75,7 +75,7 @@ The install copies `nvidia-mig-preinit.sh` to your persistent pool and registers
 
 ## Configure MIG
 
-`configure-mig` is bundled into `nvidia-mig.raw` at `/usr/bin/configure-mig` and is on `PATH` once the sysext is merged (immediately after install — no reboot).
+`configure-mig` is bundled into `nvidia-mig.raw` at `/usr/bin/configure-mig` and is on `PATH` once the sysext is merged (immediately after install, no reboot).
 
 ```bash
 sudo configure-mig                          # interactive prompt with profile cheat-sheet
@@ -89,8 +89,8 @@ It validates your profile list (slice budget, instance caps, `+me.all` / OFA con
 
 `install-mig-sysext.sh` accepts a few flags useful before, during, and after an actual install. Through the `get.sh` one-liner they go after `bash -s --`:
 
-- **`--check`** — read-only probe of an existing install. Reports a pass/warn/fail summary on driver-sysext + MIG-sysext merge state, kernel-module loading, driver version vs the MIG minimum, persist dir, PREINIT entry, service state, and `configure-mig` availability.
-- **`--dry-run`** — walks through what install would do, downloads + validates the sysext, but skips every mutation. Each skipped step prints `[dry-run] would: …`.
+- **`--check`**: read-only probe of an existing install. Reports a pass/warn/fail summary on driver-sysext + MIG-sysext merge state, kernel-module loading, driver version vs the MIG minimum, persist dir, PREINIT entry, service state, and `configure-mig` availability.
+- **`--dry-run`**: walks through what install would do, downloads + validates the sysext, but skips every mutation. Each skipped step prints `[dry-run] would: …`.
 - **`--release=TAG`**: pin to a specific release (skips the approved-for-your-train selection; see [Releases](#releases)).
 
 ```bash
@@ -111,11 +111,11 @@ A single command removes the MIG layer. Bundled into `nvidia-mig.raw` at install
 sudo uninstall-nvidia-mig
 ```
 
-Removes the symlink, re-merges the sysext, and deregisters the MIG PREINIT entry. If MIG mode is currently active on the GPU it first tears down the runtime state (destroys MIG instances, disables MIG mode, reassigns affected apps to the full-GPU UUID and restarts the ones that were running). The **NVIDIA driver is never touched** — there's nothing to revert and **no reboot needed**.
+Removes the symlink, re-merges the sysext, and deregisters the MIG PREINIT entry. If MIG mode is currently active on the GPU it first tears down the runtime state (destroys MIG instances, disables MIG mode, reassigns affected apps to the full-GPU UUID and restarts the ones that were running). The **NVIDIA driver is never touched**: there's nothing to revert and **no reboot needed**.
 
 Flags:
 
-- `--keep-persist` — don't remove `nvidia-mig.raw`, `mig.conf`, or `nvidia-mig-preinit.sh` from `/mnt/<pool>/.config/nvidia-gpu/`
+- `--keep-persist`: don't remove `nvidia-mig.raw`, `mig.conf`, or `nvidia-mig-preinit.sh` from `/mnt/<pool>/.config/nvidia-gpu/`
 
 **Fallback**: if the sysext isn't currently merged (e.g. you lost the `/etc/extensions/` symlink), the one-liner runs the uninstaller of the newest release approved for your TrueNAS train (add `--keep-persist` after `--uninstall` to keep the persist dir):
 
@@ -154,14 +154,14 @@ This repo is MIT-licensed (see [LICENSE](LICENSE)) and redistributes **no** NVID
 
 ## More
 
-- [docs/architecture.md](docs/architecture.md) — what's inside the sysext, the PREINIT activation flow, `displaymodeselector` one-time setup
-- [docs/mig-persistence.md](docs/mig-persistence.md) — how MIG state survives reboots and TrueNAS updates
-- [docs/mig-profiles.md](docs/mig-profiles.md) — full NVIDIA profile reference for RTX PRO 6000 Blackwell with engine counts
-- [docs/troubleshooting.md](docs/troubleshooting.md) — common failure modes and what to do about them
-- [docs/build-ci-notes.md](docs/build-ci-notes.md) — release tagging and build CI
-- [docs/refactor-history.md](docs/refactor-history.md) — design history
+- [docs/architecture.md](docs/architecture.md): what's inside the sysext, the PREINIT activation flow, `displaymodeselector` one-time setup
+- [docs/mig-persistence.md](docs/mig-persistence.md): how MIG state survives reboots and TrueNAS updates
+- [docs/mig-profiles.md](docs/mig-profiles.md): full NVIDIA profile reference for RTX PRO 6000 Blackwell with engine counts
+- [docs/troubleshooting.md](docs/troubleshooting.md): common failure modes and what to do about them
+- [docs/build-ci-notes.md](docs/build-ci-notes.md): release tagging and build CI
+- [docs/refactor-history.md](docs/refactor-history.md): design history
 
 ## Credits
 
 - [zzzhouuu/truenas-nvidia-drivers](https://github.com/zzzhouuu/truenas-nvidia-drivers) - for the initial solution and inspiration this could be done
-- [NVIDIA MIG User Guide](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/) — profile and capability reference
+- [NVIDIA MIG User Guide](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/): profile and capability reference

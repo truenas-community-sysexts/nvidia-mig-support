@@ -1,6 +1,6 @@
 # MIG Profiles: RTX PRO 6000 Blackwell
 
-Source: [NVIDIA MIG User Guide — Supported MIG Profiles](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/supported-mig-profiles.html)
+Source: [NVIDIA MIG User Guide: Supported MIG Profiles](https://docs.nvidia.com/datacenter/tesla/mig-user-guide/supported-mig-profiles.html)
 
 Applies to: RTX PRO 6000 Blackwell Workstation Edition, Max-Q Workstation Edition, and Server Edition (96GB).
 
@@ -30,7 +30,7 @@ From `nvidia-smi mig -lgip` on the RTX PRO 6000 Blackwell:
 | `+gfx` | Adds graphics API support (OpenGL, Vulkan, DirectX). New in GB20X architecture |
 | `+me` | Includes at least one media engine (NVDEC, NVENC, NVJPG, or OFA) |
 | `+me.all` | Allocates **all** available media engines to this instance (no graphics support) |
-| `-me` | Excludes all media engines — pure compute only |
+| `-me` | Excludes all media engines (pure compute only) |
 
 ## Profile IDs Used in Scripts
 
@@ -88,7 +88,7 @@ The GPU has 4 memory slices (~95 GiB total). Each 1g profile uses 1 slice, 2g us
 ## Notes
 
 - The GPU has 4 memory/SM slices (~95 GiB total). 1g profiles use 1 slice, 2g use 2, 4g use all 4.
-- `+me.all` profiles grab all media engines exclusively — only 1 instance allowed, and it conflicts with other instances that need media engines.
+- `+me.all` profiles grab all media engines exclusively: only 1 instance allowed, and it conflicts with other instances that need media engines.
 - `+gfx` profiles are unique to RTX PRO 6000 Blackwell (GB20X architecture). They support OpenGL, Vulkan, and DirectX within MIG instances.
 - `-me` profiles are useful when you only need CUDA compute and want to leave media engines available for other instances.
-- MIG instances are volatile — destroyed on every reboot. Use `nvidia-mig-setup.service` for persistence.
+- MIG instances are volatile: destroyed on every reboot. Use `nvidia-mig-setup.service` for persistence.
