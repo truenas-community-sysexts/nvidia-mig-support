@@ -118,8 +118,8 @@ log "MIG instances created successfully"
 
 # --- Remap app GPU UUIDs ---
 # All MIG profiles (including +gfx) are compute-capable.
-# MIG UUIDs change on every reboot because instances are volatile.
-# Update any TrueNAS apps that have stale MIG UUID assignments.
+# MIG UUIDs are deterministic (same GPU, same profile order), so they change
+# only with the layout. Apps on any other MIG UUID are moved to the first one.
 
 ALL_MIG_UUIDS=()
 while IFS= read -r line; do
