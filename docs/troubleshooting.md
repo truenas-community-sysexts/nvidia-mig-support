@@ -83,9 +83,15 @@ sudo midclt call initshutdownscript.query | python3 -c "
 import sys, json
 for s in json.load(sys.stdin):
     cmd = (s.get('command') or '') + ' ' + (s.get('script') or '')
-    if 'nvidia-mig-setup' in cmd:
+    if 'nvidia-mig-preinit' in cmd:
         print(s)
 "
+```
+
+The entry runs `/mnt/<pool>/.config/nvidia-gpu/nvidia-mig-preinit.sh`. Each boot it re-creates the `/etc/extensions/nvidia-mig.raw` symlink and re-merges the sysext if a TrueNAS upgrade wiped them, then starts the MIG service. Its log for the current boot:
+
+```bash
+sudo journalctl -b -t nvidia-mig-preinit
 ```
 
 ## `displaymodeselector: Permission denied` (or won't run)
@@ -123,7 +129,7 @@ truenas_api_client.exc.ClientException: Failed connection handshake
 
 **Cause:** TrueNAS middleware is transitionally restarting. This happens when `systemd-sysext unmerge`/`merge` flaps the nvidia sysext — the middleware re-evaluates Docker's GPU state asynchronously and briefly disconnects clients. Also common in the first ~30 s after a fresh boot, before middleware has finished starting.
 
-**Fix (usually nothing):** The MIG service has its own retry loop and will recover (you'll see `Waiting for TrueNAS middleware to be ready (system.ready); timeout=25s...` in the journal). For interactive `midclt` calls, wait 30–60 s and retry, or run:
+**Fix (usually nothing):** The MIG service has its own retry loop and will recover (you'll see `Waiting for TrueNAS middleware to be ready (system.ready); timeout=120s...` in the journal). For interactive `midclt` calls, wait 30–60 s and retry, or run:
 
 ```bash
 sudo midclt call system.ready
@@ -140,7 +146,8 @@ If `system.ready` returns `true` and `midclt` calls still fail, that's a genuine
 
 ```bash
 sudo cat /mnt/*/.config/nvidia-gpu/mig.conf
-# should contain a single line: MIG_PROFILES="14,14,14,14"  (or your chosen profile string)
+# should contain a "# Written by configure-mig.sh" comment and MIG_PROFILES="14,14,14,14"
+# (or your chosen profile string)
 ```
 
 If missing or wrong, run `configure-mig`:

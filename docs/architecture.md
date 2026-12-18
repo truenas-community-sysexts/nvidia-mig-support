@@ -27,23 +27,22 @@ Server Edition cards and previous-gen workstation cards (e.g. RTX A6000) don't n
 ## High-level
 
 ```text
-                ┌─────────────────────────────────────────────────────────┐
+                ┌──────────────────────────────────────────────────────────┐
                 │                  TrueNAS host                            │
                 │                                                          │
   ┌────────┐    │   /usr/share/truenas/sysext-extensions/                  │
-  │  GPU   │    │     ├─ nvidia.raw      (the driver — stock, or installed │
-  │ (B6000)│◄───┤     │                   via nvidia-driver-support)       │
-  └────────┘    │     ├─ hailo.raw       (untouched by us)                │
-                │     └─ nvidia-mig.raw  (this repo)                      │
-                │                                                          │
+  │  GPU   │    │     └─ nvidia.raw      (the driver: stock, or installed  │
+  │ (B6000)│◄───┤                         via nvidia-driver-support)       │
+  └────────┘    │                                                          │
                 │   /etc/extensions/                                       │
                 │     ├─ nvidia.raw      → symlink to the driver           │
                 │     └─ nvidia-mig.raw  → symlink to the persistent copy  │
                 │                                                          │
                 │   /mnt/<pool>/.config/nvidia-gpu/                        │
-                │     ├─ nvidia-mig.raw  (this repo's sysext)             │
-                │     └─ mig.conf        (MIG_PROFILES=...)               │
-                └─────────────────────────────────────────────────────────┘
+                │     ├─ nvidia-mig.raw         (this repo's sysext)       │
+                │     ├─ nvidia-mig-preinit.sh  (boot PREINIT)             │
+                │     └─ mig.conf               (MIG_PROFILES=...)         │
+                └──────────────────────────────────────────────────────────┘
 ```
 
 The GPU sees one merged userspace via `systemd-sysext`. Multiple `.raw` extensions overlay onto `/usr` together — no file conflicts because each owns disjoint paths.
@@ -62,6 +61,8 @@ The GPU sees one merged userspace via `systemd-sysext`. Multiple `.raw` extensio
               ├─ /usr/bin/uninstall-nvidia-mig      (teardown)
               ├─ /usr/lib/systemd/system/nvidia-mig-setup.service
               │                                     (Before=docker.service)
+              ├─ /usr/share/nvidia-mig/nvidia-mig-preinit.sh
+              │                                     (boot PREINIT, copied to the pool at install)
               └─ /usr/lib/extension-release.d/extension-release.nvidia-mig  (ID=_any)
 ```
 
@@ -82,7 +83,12 @@ The working pattern is TrueNAS's middleware-driven PREINIT mechanism:
                        │
                        ▼
         midclt-registered PREINIT entry runs
+        /mnt/<pool>/.config/nvidia-gpu/nvidia-mig-preinit.sh
         (when=PREINIT, type=COMMAND, before Docker)
+                       │
+                       ▼
+        re-creates /etc/extensions/nvidia-mig.raw and
+        re-merges if a TrueNAS upgrade wiped them
                        │
                        ▼
         "systemctl start nvidia-mig-setup.service"
@@ -98,7 +104,7 @@ The working pattern is TrueNAS's middleware-driven PREINIT mechanism:
 
 `nvidia-mig-setup.service` is `Type=oneshot RemainAfterExit=yes` — once started this boot, `systemctl start` is a no-op. `configure-mig` uses `systemctl restart` when it needs to re-apply a new `mig.conf`.
 
-The PREINIT starts the MIG service early, but the **ordering that actually prevents the boot race** is `Before=docker.service` declared in `nvidia-mig-setup.service` (the same convention the sibling `hailo-load.service` / `coral-load.service` use). Without it, dockerd starts in parallel and its `restart=unless-stopped` policy recreates GPU/MIG containers *before* the instances exist — they crash at task creation with `failed to get device handle from UUID: Not Found`. MIG instances do **not** survive a reboot, so this race is hit on every boot, not just driver swaps. It's deadlock-safe: `nvidia-mig-setup` creates the instances before its bounded (25 s) middleware wait and never blocks boot, so it always exits and releases docker. See [troubleshooting.md](troubleshooting.md) and [mig-persistence.md](mig-persistence.md).
+The PREINIT starts the MIG service early, but the **ordering that actually prevents the boot race** is `Before=docker.service` declared in `nvidia-mig-setup.service` (the same convention the sibling `hailo-load.service` / `coral-load.service` use). Without it, dockerd starts in parallel and its `restart=unless-stopped` policy recreates GPU/MIG containers *before* the instances exist — they crash at task creation with `failed to get device handle from UUID: Not Found`. MIG instances do **not** survive a reboot, so this race is hit on every boot, not just driver swaps. It's deadlock-safe: `nvidia-mig-setup` creates the instances before its bounded (120 s) middleware wait and never blocks boot, so it always exits and releases docker. See [troubleshooting.md](troubleshooting.md) and [mig-persistence.md](mig-persistence.md).
 
 The driver's own persistence (surviving a TrueNAS update that wipes `/usr`) is handled by nvidia-driver-support's PREINIT when a custom driver is installed; the stock driver needs none. Either way it's independent of the MIG PREINIT — `nvidia-mig-setup` waits for the driver to become responsive (`nvidia-smi -L` succeeds), so firing order doesn't matter.
 
@@ -109,6 +115,7 @@ Everything this repo must survive a TrueNAS update lives under `/mnt/<pool>/.con
 | File | Purpose |
 | --- | --- |
 | `nvidia-mig.raw` | MIG sysext (always). Symlinked from `/etc/extensions/`. |
+| `nvidia-mig-preinit.sh` | Boot PREINIT, registered by this path. Re-creates the `/etc/extensions/` symlink and re-merges the sysext after a TrueNAS upgrade, then starts `nvidia-mig-setup.service`. Copied out of the raw at install. |
 | `mig.conf` | `MIG_PROFILES=14,14,14,14` style config read by `nvidia-mig-setup`. |
 
 The same directory is also used by nvidia-driver-support for its own files (driver backup, custom `nvidia.raw`, etc.) — those belong to that project and are left alone by the MIG scripts.

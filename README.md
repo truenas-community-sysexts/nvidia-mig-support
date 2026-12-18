@@ -71,7 +71,7 @@ Then `sudo configure-mig` to set up your MIG layout — see [Configure MIG](#con
 
 ### Boot-time activation
 
-The install registers one TrueNAS PREINIT entry — `systemctl start nvidia-mig-setup.service` — which recreates MIG instances on each boot. The MIG service waits for the NVIDIA driver to become responsive (`nvidia-smi -L` succeeds) before acting, so it's robust to driver/boot ordering.
+The install copies `nvidia-mig-preinit.sh` to your persistent pool and registers it as a TrueNAS PREINIT entry. On each boot it re-creates the `/etc/extensions/nvidia-mig.raw` symlink and re-merges the sysext if a TrueNAS upgrade wiped them, then starts `nvidia-mig-setup.service`, which recreates the MIG instances. The MIG service waits for the NVIDIA driver to become responsive (`nvidia-smi -L` succeeds) before acting, so driver and boot ordering don't matter. The PREINIT logs to `journalctl -b -t nvidia-mig-preinit`.
 
 ## Configure MIG
 
@@ -115,7 +115,7 @@ Removes the symlink, re-merges the sysext, and deregisters the MIG PREINIT entry
 
 Flags:
 
-- `--keep-persist` — don't remove `nvidia-mig.raw` / `mig.conf` from `/mnt/<pool>/.config/nvidia-gpu/`
+- `--keep-persist` — don't remove `nvidia-mig.raw`, `mig.conf`, or `nvidia-mig-preinit.sh` from `/mnt/<pool>/.config/nvidia-gpu/`
 
 **Fallback**: if the sysext isn't currently merged (e.g. you lost the `/etc/extensions/` symlink), the one-liner runs the uninstaller of the newest release approved for your TrueNAS train (add `--keep-persist` after `--uninstall` to keep the persist dir):
 
