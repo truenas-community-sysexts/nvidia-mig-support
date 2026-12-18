@@ -13,7 +13,7 @@
 #
 # What it does:
 #   1. Reads the TrueNAS version (midclt call system.info) and derives the
-#      train: the major version from 26 on (every 27.x release, betas
+#      train: the major version from 26 on (every 27.x release, RCs
 #      included, is train 27), major.minor before that (25.10).
 #   2. Lists this repo's releases and picks the newest one approved for that
 #      train. A hardware test on a train approves a release for that train
@@ -21,10 +21,11 @@
 #      full release with no marker predates per-train sign-off and counts for
 #      every train. Nothing else is ever installed: with no approved release
 #      for the train it stops and points at the open hardware tests.
-#   3. Downloads THAT release's install-mig-sysext.sh (or, with --uninstall,
-#      its uninstall-mig-sysext.sh) and runs it with your arguments plus
-#      --release=<tag>, so the nvidia-mig.raw the installer downloads (and
-#      verifies against its .sha256) comes from the same release. Releases
+#   3. Downloads THAT release's install-mig-sysext.sh and runs it with your
+#      arguments plus --release=<tag>, so the nvidia-mig.raw the installer
+#      downloads (and verifies against its .sha256) comes from the same
+#      release. With --uninstall it runs that release's
+#      uninstall-mig-sysext.sh with your arguments only. Releases
 #      published before get.sh carry only nvidia-mig.raw and its checksum;
 #      for those the script comes from the release's tag, which is the source
 #      that release was built from (releases and their tags are immutable
@@ -178,8 +179,8 @@ if not candidates:
             t = r.get('tag_name', '?')
             mark = ' (prerelease)' if r.get('prerelease') else ''
             print(f'  {t}{mark}', file=sys.stderr)
-    # A box's version does not say whether its train is stable or preview
-    # (a 27 RC is on stable 27), so list both labels.
+    # Both labels: the label follows the train's channel in tracked-versions.json,
+    # not the box's version (a 27 RC box is on the stable 27 train).
     print('Open hardware tests (each issue title names its train):', file=sys.stderr)
     print(f'  https://github.com/{repo}/issues?q=is%3Aissue+is%3Aopen+label%3Ahardware-test%2Cpreview-hardware-test', file=sys.stderr)
     sys.exit(1)

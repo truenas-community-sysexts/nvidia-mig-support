@@ -246,8 +246,8 @@ if not candidates:
             t = r.get('tag_name', '?')
             mark = ' (prerelease)' if r.get('prerelease') else ''
             print(f'  {t}{mark}', file=sys.stderr)
-    # A box's version does not say whether its train is stable or preview
-    # (a 27 RC is on stable 27), so list both labels.
+    # Both labels: the label follows the train's channel in tracked-versions.json,
+    # not the box's version (a 27 RC box is on the stable 27 train).
     print('Open hardware tests (each issue title names its train):', file=sys.stderr)
     print(f'  https://github.com/{repo}/issues?q=is%3Aissue+is%3Aopen+label%3Ahardware-test%2Cpreview-hardware-test', file=sys.stderr)
     sys.exit(1)
@@ -304,8 +304,8 @@ read_raw_driver_version() {
 }
 
 # --- Resolve persistent storage location ---
-# resolve_persist_dir is duplicated verbatim across install-mig-sysext.sh,
-# configure-mig.sh, and uninstall-mig-sysext.sh. Inline (rather than sourced
+# resolve_persist_dir is duplicated verbatim in install-mig-sysext.sh and
+# configure-mig.sh. Inline (rather than sourced
 # from a sibling file) so each script remains a self-contained curl|bash
 # artifact. Keep these copies in sync when changing the function.
 resolve_persist_dir() {
