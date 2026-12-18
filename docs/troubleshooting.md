@@ -129,14 +129,14 @@ truenas_api_client.exc.ClientException: Failed connection handshake
 
 **Cause:** TrueNAS middleware is transitionally restarting. This happens when `systemd-sysext unmerge`/`merge` flaps the nvidia sysext: the middleware re-evaluates Docker's GPU state asynchronously and briefly disconnects clients. Also common in the first ~30 s after a fresh boot, before middleware has finished starting.
 
-**Fix (usually nothing):** The MIG service has its own retry loop and will recover (you'll see `Waiting for TrueNAS middleware to be ready (system.ready); timeout=120s...` in the journal). For interactive `midclt` calls, wait 30-60 s and retry, or run:
+**Fix (usually nothing):** The MIG service polls `system.ready` for up to 120 s and then carries on (you'll see `Waiting for TrueNAS middleware to be ready (system.ready); timeout=120s...` in the journal). At boot that poll always runs to its limit, which is expected. For interactive `midclt` calls, wait 30-60 s and retry, or run:
 
 ```bash
 sudo midclt call system.ready
-# should return: true
+# should return: True
 ```
 
-If `system.ready` returns `true` and `midclt` calls still fail, that's a genuine middleware bug. Restart it: `sudo systemctl restart middlewared`.
+If `system.ready` returns `True` and `midclt` calls still fail, that's a genuine middleware bug. Restart it: `sudo systemctl restart middlewared`.
 
 ## MIG instances don't come back after reboot
 
@@ -163,7 +163,7 @@ If `mig.conf` looks fine but the service still didn't run, see the PREINIT troub
 
 **Symptom:** A TrueNAS app that was previously running on a MIG device now has no GPU assigned, or the assignment shows a UUID that doesn't exist in `nvidia-smi -L`.
 
-**Cause:** You changed the MIG layout (e.g. went from `14,14,14,14` to `47,47,14,14`) and the old MIG UUIDs no longer exist. The MIG service's app-remap step only remaps to the *first* available MIG UUID; apps that need a specific MIG device need to be reassigned manually.
+**Cause:** You changed the MIG layout (e.g. went from `14,14,14,14` to `47,47,14,14`) and the old MIG UUIDs no longer exist. The MIG service's app-remap step does not run at boot (docker isn't running yet, so `app.query` returns no apps), so nothing moves the apps for you.
 
 **Fix:** Re-run `configure-mig` (without `--skip-app-mapping`) so it walks through interactive app assignment:
 

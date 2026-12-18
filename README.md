@@ -28,7 +28,7 @@ curl -fsSL https://raw.githubusercontent.com/truenas-community-sysexts/nvidia-mi
 
 ## Why this exists
 
-TrueNAS bundles an NVIDIA driver, but doesn't ship the MIG setup glue: nothing creates instances at boot, nothing remaps app GPU UUIDs when MIG instances are recreated, and nothing makes that survive a TrueNAS update. This repo fills those gaps.
+TrueNAS bundles an NVIDIA driver, but doesn't ship the MIG setup glue: nothing creates instances at boot, nothing assigns apps to them, and nothing makes that survive a TrueNAS update. This repo fills those gaps.
 
 A release carries one payload asset, `nvidia-mig.raw`, plus its `nvidia-mig.raw.sha256` checksum (the installer requires both) and the install and uninstall scripts that `get.sh` runs:
 
