@@ -2,6 +2,10 @@
 
 Notable changes to nvidia-mig-support, organized by area. Starts from the post-dual-sysext refactor baseline; per-release changelog entries land here going forward.
 
+## Fix: the "Open hardware tests" link lists both labels
+
+When nothing is approved for a box's train, `get.sh` and `install-mig-sysext.sh` link the open hardware tests. The link used `preview-hardware-test` on any BETA or RC box, but a 27 RC is on the stable 27 train, whose issue carries `hardware-test`, so the link showed nothing. It now searches both labels.
+
 ## TrueNAS 27 is a stable train (#99, #106)
 
 TrueNAS 26 was renamed 27 at 27.0.0-RC.1, so a box on the RC derives train `27`, and nothing was approved for it.
