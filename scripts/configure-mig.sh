@@ -337,7 +337,7 @@ if DRIVER_VER=$(/usr/bin/nvidia-smi --query-gpu=driver_version --format=csv,nohe
     echo "Driver: $DRIVER_VER"
 else
     NVIDIA_ERR=$(/usr/bin/nvidia-smi 2>&1 || true)
-    if echo "$NVIDIA_ERR" | grep -qi "version mismatch"; then
+    if grep -qi "version mismatch" <<< "$NVIDIA_ERR"; then
         echo "" >&2
         echo "ERROR: kernel modules and userspace libraries are different driver versions." >&2
         echo "       This happens right after a driver swap (e.g. installing a driver via" >&2

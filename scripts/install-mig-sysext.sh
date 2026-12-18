@@ -403,7 +403,9 @@ do_check() {
     echo ""
 
     # NVIDIA driver sysext merged — MIG layers on it; without it nothing works.
-    if systemd-sysext list 2>/dev/null | awk '{print $1}' | grep -qx nvidia; then
+    # awk reads all of its input: an early-exiting grep -q would SIGPIPE
+    # systemd-sysext, and pipefail would turn a match into a failure.
+    if systemd-sysext list 2>/dev/null | awk '$1 == "nvidia" {f = 1} END {exit !f}'; then
         record_pass "Sysext 'nvidia' merged into /usr"
     else
         record_fail "Sysext 'nvidia' not merged" \
@@ -429,7 +431,7 @@ do_check() {
     fi
 
     # Kernel module loaded.
-    if lsmod 2>/dev/null | awk '{print $1}' | grep -qx nvidia; then
+    if lsmod 2>/dev/null | awk '$1 == "nvidia" {f = 1} END {exit !f}'; then
         record_pass "Kernel module 'nvidia' loaded"
     else
         record_fail "Kernel module 'nvidia' not loaded" \
@@ -463,7 +465,7 @@ do_check() {
     fi
 
     # MIG sysext merged
-    if systemd-sysext list 2>/dev/null | awk '{print $1}' | grep -qx nvidia-mig; then
+    if systemd-sysext list 2>/dev/null | awk '$1 == "nvidia-mig" {f = 1} END {exit !f}'; then
         record_pass "MIG sysext 'nvidia-mig' merged into /usr"
     else
         record_fail "MIG sysext 'nvidia-mig' not currently merged" \
@@ -557,7 +559,7 @@ except Exception:
     # with "device handle from UUID: Not Found". Query the loaded docker config
     # (the Before= edge surfaces symmetrically as docker.service's After=).
     if command -v systemctl >/dev/null 2>&1; then
-        if systemctl show docker.service -p After 2>/dev/null | grep -q 'nvidia-mig-setup.service'; then
+        if systemctl show docker.service -p After 2>/dev/null | awk '/nvidia-mig-setup.service/ {f = 1} END {exit !f}'; then
             record_pass "docker.service ordered after nvidia-mig-setup.service (GPU apps wait for MIG instances)"
         elif grep -qs 'Before=docker.service' /usr/lib/systemd/system/nvidia-mig-setup.service; then
             record_warn "nvidia-mig-setup.service declares Before=docker.service but it's not loaded yet" \
@@ -733,7 +735,7 @@ if ! MIG_LISTING=$(unsquashfs -l "$MIG_SRC" 2>/dev/null); then
     echo "ERROR: unsquashfs -l failed on $MIG_SRC" >&2
     exit 1
 fi
-if ! printf '%s\n' "$MIG_LISTING" | grep -q 'extension-release.nvidia-mig'; then
+if ! grep -q 'extension-release.nvidia-mig' <<< "$MIG_LISTING"; then
     echo "ERROR: $MIG_SRC does not contain extension-release.nvidia-mig" >&2
     exit 1
 fi
@@ -872,7 +874,7 @@ stage_mig_preinit() {
         return 0
     fi
     # Same buffered-listing idiom as the sanity check above (SIGPIPE).
-    if printf '%s\n' "$MIG_LISTING" | grep -qF 'usr/share/nvidia-mig/nvidia-mig-preinit.sh'; then
+    if grep -qF 'usr/share/nvidia-mig/nvidia-mig-preinit.sh' <<< "$MIG_LISTING"; then
         if $DRY_RUN; then
             echo "[dry-run] would: extract bundled nvidia-mig-preinit.sh from the raw to ${dest}" >&2
             return 0
