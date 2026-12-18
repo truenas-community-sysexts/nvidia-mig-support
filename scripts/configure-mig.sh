@@ -225,9 +225,9 @@ profile_label_from_name() {
 
 # --- Resolve persistent dir ---
 # resolve_persist_dir is duplicated verbatim in install-mig-sysext.sh and
-# configure-mig.sh. Inline (rather than
-# sourced from a sibling file) so each script remains a self-contained
-# curl|bash artifact. Keep these copies in sync when changing the function.
+# configure-mig.sh. Inline (rather than sourced from a sibling file) so each
+# script remains a self-contained curl|bash artifact. Keep these copies in
+# sync when changing the function.
 resolve_persist_dir() {
     PERSIST_DIR=""
     local d p
