@@ -123,7 +123,7 @@ log "MIG instances created successfully"
 
 ALL_MIG_UUIDS=()
 while IFS= read -r line; do
-    if echo "$line" | grep -q 'MIG.*UUID:'; then
+    if grep -q 'MIG.*UUID:' <<< "$line"; then
         uuid=$(echo "$line" | sed -n 's/.*UUID: \([^)]*\)).*/\1/p')
         [ -n "$uuid" ] && ALL_MIG_UUIDS+=("$uuid")
     fi
@@ -160,7 +160,7 @@ while [ "$mid_elapsed" -lt "$MIDDLEWARE_TIMEOUT" ]; do
     # on a fully-ready system, and the app remap below silently no-op'd (apps
     # lost their MIG UUID pins on every boot). Match case-insensitively.
     # (configure-mig.sh compares to the literal "True" for this same reason.)
-    if midclt call system.ready 2>/dev/null | grep -qiw true; then
+    if mid_out=$(midclt call system.ready 2>/dev/null) && grep -qiw true <<< "$mid_out"; then
         mid_ready=true
         break
     fi
