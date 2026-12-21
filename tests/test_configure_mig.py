@@ -65,6 +65,51 @@ class RestartStoppedApps(unittest.TestCase):
         self.assertEqual(self.started([]), [])
 
 
+class EnsureDockerRunning(unittest.TestCase):
+    """STATE holds docker's state; docker.state.start_service sets it."""
+
+    def outcome(self, first, after_start="up", drop_after=None):
+        script = f"""
+STATE=$(mktemp); N=$(mktemp); CALLS=$(mktemp); echo {first} > "$STATE"; echo 0 > "$N"
+trap 'rm -f "$STATE" "$N" "$CALLS"' EXIT
+midclt() {{
+    if [ "$2" = docker.state.start_service ]; then echo START >> "$CALLS"; echo {after_start} > "$STATE"; return; fi
+    echo $(( $(cat "$N") + 1 )) > "$N"
+    [ "$(cat "$N")" != "{drop_after}" ] || echo failed > "$STATE"
+    if [ "$(cat "$STATE")" = up ]; then echo '{{"status": "RUNNING"}}'; else echo '{{"status": "FAILED"}}'; fi
+}}
+systemctl() {{
+    case "$1" in
+        is-active) [ "$(cat "$STATE")" = up ] ;;
+        is-failed) [ "$(cat "$STATE")" = failed ] ;;
+        reset-failed) echo RESET >> "$CALLS" ;;
+    esac
+}}
+""" + function_source("ensure_docker_running") + """
+DOCKER_POLL=0
+if ensure_docker_running >/dev/null; then echo ok; else echo down; fi
+cat "$CALLS"
+"""
+        p = subprocess.run(["bash", "-c", "set -euo pipefail\n" + script],
+                           capture_output=True, text=True, check=True)
+        state, *calls = p.stdout.split()
+        return state, calls
+
+    def test_running_docker_is_left_alone(self):
+        self.assertEqual(self.outcome("up"), ("ok", []))
+
+    def test_refused_start_is_recovered(self):
+        self.assertEqual(self.outcome("failed"), ("ok", ["RESET", "START"]))
+
+    def test_docker_that_drops_after_looking_up_is_recovered(self):
+        # What happened on hardware: up briefly, then the restart was refused.
+        self.assertEqual(self.outcome("up", drop_after=3), ("ok", ["RESET", "START"]))
+
+    def test_docker_that_never_starts_is_reported(self):
+        state, calls = self.outcome("failed", after_start="failed")
+        self.assertEqual((state, calls.count("START")), ("down", 3))
+
+
 class Contract(unittest.TestCase):
     def test_no_catalog_assignment_before_the_version_gate_exits(self):
         self.assertLess(TEXT.index("! $CATALOG_MIG ||"), TEXT.index("midclt call -j app.update"))

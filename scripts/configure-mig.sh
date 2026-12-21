@@ -98,6 +98,35 @@ same across reboots until you change the MIG layout. See docs/custom-apps.md.
 EOF
 }
 
+# Wait until docker is up and stays up, and recover it if systemd refused to
+# start it. Toggling the nvidia setting restarts docker in the background after
+# the docker.update job has already finished, twice within seconds here, and
+# TrueNAS limits how often docker may start. The refused start leaves every app
+# down (start-limit-hit) until something clears the limit. Returns 1 if docker
+# is still not running at the end.
+DOCKER_POLL=3
+ensure_docker_running() {
+    local i status up=0 recoveries=0
+    for i in $(seq 1 60); do
+        status=$(midclt call docker.status 2>/dev/null \
+            | python3 -c 'import sys,json; print(json.load(sys.stdin)["status"])' 2>/dev/null || true)
+        if [ "$status" = "RUNNING" ] && systemctl is-active --quiet docker.service; then
+            up=$((up + 1))
+            [ "$up" -ge 5 ] && return 0
+        else
+            up=0
+            if systemctl is-failed --quiet docker.service && [ "$recoveries" -lt 3 ]; then
+                recoveries=$((recoveries + 1))
+                echo "  Docker did not start (systemd start limit); starting it again..."
+                systemctl reset-failed docker.service docker.socket 2>/dev/null || true
+                midclt call docker.state.start_service true >/dev/null 2>&1 || true
+            fi
+        fi
+        sleep "$DOCKER_POLL"
+    done
+    return 1
+}
+
 # Start the apps the GPU drain stopped, except the ones named as arguments
 # (the assignment loop restarts those itself).
 restart_stopped_apps() {
@@ -734,6 +763,7 @@ if [ "${N:-0}" -gt 0 ]; then
     echo "" >&2
     echo "       Re-enabling nvidia toolkit so apps come back, then exiting." >&2
     midclt call -j docker.update '{"nvidia": true}' >/dev/null 2>&1 || true
+    ensure_docker_running || echo "WARN: docker is not running; check 'systemctl status docker'" >&2
     exit 1
 fi
 
@@ -756,6 +786,13 @@ echo ""
 echo "Re-enabling app services..."
 midclt call -j docker.update '{"nvidia": true}' >/dev/null \
     || echo "WARN: app services API call (docker.update) re-enable failed"
+echo "Waiting for docker to start and stay up..."
+if ! ensure_docker_running; then
+    echo "ERROR: docker is not running, so apps are down. Start it with:" >&2
+    echo "         sudo systemctl reset-failed docker.service docker.socket" >&2
+    echo "         sudo midclt call docker.state.start_service true" >&2
+    exit 1
+fi
 
 # --- Wait for apps to come back so we can list them ---
 #
