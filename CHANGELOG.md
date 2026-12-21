@@ -6,6 +6,10 @@ Notable changes to nvidia-mig-support, organized by area. Starts from the post-d
 
 When nothing is approved for a box's train, `get.sh` and `install-mig-sysext.sh` link the open hardware tests. The link used `preview-hardware-test` on any BETA or RC box, but a 27 RC is on the stable 27 train, whose issue carries `hardware-test`, so the link showed nothing. It now searches both labels.
 
+## Fix: the release picker stays well under sudo's argument limit
+
+TrueNAS 24.10 to 25.10 turn on sudo's `log_subcmds`, and the sudo they ship kills any command with an argument of 4096 bytes or more (`sudo: argv[2] mismatch`). The picker in `get.sh` and `install-mig-sysext.sh` went to `python3 -c` as one argument 28 bytes under that limit. It now runs as `python3 -` from a quoted heredoc and reads the release pages from the file named by `RELEASES_FILE`. A test holds every inline `-c` program in the scripts under 2048 bytes.
+
 ## TrueNAS 27 is a stable train (#99, #106)
 
 TrueNAS 26 was renamed 27 at 27.0.0-RC.1, so a box on the RC derives train `27`, and nothing was approved for it.
