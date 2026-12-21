@@ -129,7 +129,7 @@ truenas_api_client.exc.ClientException: Failed connection handshake
 
 **Cause:** TrueNAS middleware is transitionally restarting. This happens when `systemd-sysext unmerge`/`merge` flaps the nvidia sysext: the middleware re-evaluates Docker's GPU state asynchronously and briefly disconnects clients. Also common in the first ~30 s after a fresh boot, before middleware has finished starting.
 
-**Fix (usually nothing):** The MIG service polls `system.ready` for up to 120 s and then carries on (you'll see `Waiting for TrueNAS middleware to be ready (system.ready); timeout=120s...` in the journal). At boot that poll always runs to its limit, which is expected. For interactive `midclt` calls, wait 30-60 s and retry, or run:
+**Fix (usually nothing):** The MIG service doesn't call the middleware, so boot is not affected. For interactive `midclt` calls, wait 30-60 s and retry, or run:
 
 ```bash
 sudo midclt call system.ready
@@ -159,19 +159,27 @@ sudo configure-mig --mig=14,14,14,14        # non-interactive
 
 If `mig.conf` looks fine but the service still didn't run, see the PREINIT troubleshooting section above.
 
+## Catalog app shows the full card, or runs on the CPU
+
+**Symptom:** A catalog app was assigned a MIG device, but its settings show the full GPU (`GPU-...`), and it runs on the CPU or reports no CUDA device. It often starts after editing or updating the app.
+
+**Cause:** TrueNAS 25.10.8 and later, and 27, replace the UUID with the full card's every time a catalog app is saved. The full card can't run CUDA while MIG is on. Running `configure-mig` again does not help.
+
+**Fix:** Run it as a custom app with the MIG UUID in its compose file. See [custom-apps.md](custom-apps.md).
+
 ## App lost its MIG UUID assignment
 
 **Symptom:** A TrueNAS app that was previously running on a MIG device now has no GPU assigned, or the assignment shows a UUID that doesn't exist in `nvidia-smi -L`.
 
-**Cause:** You changed the MIG layout (e.g. went from `14,14,14,14` to `47,47,14,14`) and the old MIG UUIDs no longer exist. The MIG service's app-remap step does not run at boot (docker isn't running yet, so `app.query` returns no apps), so nothing moves the apps for you.
+**Cause:** You changed the MIG layout (e.g. went from `14,14,14,14` to `47,47,14,14`) and the old MIG UUIDs no longer exist. Nothing moves the apps for you.
 
-**Fix:** Re-run `configure-mig` (without `--skip-app-mapping`) so it walks through interactive app assignment:
+**Fix:** For a custom app, put the new UUID in its compose file. For a catalog app on TrueNAS 25.10.7 or earlier, re-run `configure-mig` (without `--skip-app-mapping`) so it walks through interactive app assignment:
 
 ```bash
 sudo configure-mig
 ```
 
-Or via the TrueNAS UI: Apps → app → Edit → Resources → NVIDIA GPU → pick the right MIG UUID.
+On later versions, see the section above.
 
 ## Install refuses with `driver X.Y.Z is below the MIG-supported minimum 570.x`
 
