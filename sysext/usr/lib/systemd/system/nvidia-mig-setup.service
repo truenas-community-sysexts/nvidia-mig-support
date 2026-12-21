@@ -13,9 +13,9 @@ After=systemd-sysext.service local-fs.target
 # "failed to get device handle from UUID: Not Found". MIG instances don't
 # survive a reboot, so this race is hit on every boot, not just driver swaps.
 # Matches the sibling sysexts (hailo-load.service, coral-load.service), which
-# order themselves Before=docker.service the same way. Deadlock-safe: instance
-# creation precedes this service's bounded (120s) middleware wait, and it never
-# blocks boot, so docker is always released. See docs/troubleshooting.md.
+# order themselves Before=docker.service the same way. Deadlock-safe: the script
+# never calls middleware, its driver wait is bounded (60s) and it always exits 0,
+# so docker is always released. See docs/troubleshooting.md.
 Before=docker.service
 
 [Service]

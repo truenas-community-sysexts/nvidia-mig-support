@@ -1031,7 +1031,7 @@ if $OK && [ -f "${PERSIST_DIR}/mig.conf" ]; then
 
 An existing config is present at ${PERSIST_DIR}/mig.conf, so MIG is already
 set up — no configuration step is needed. The self-heal PREINIT re-applies it
-on every boot (enable MIG, recreate instances, remap apps).
+on every boot (enable MIG, recreate instances).
 
   nvidia-smi -L                            # verify the current MIG instances
   sudo configure-mig                       # ONLY to change the MIG profile layout
@@ -1052,7 +1052,8 @@ config helper is bundled in the sysext at /usr/bin/configure-mig:
   sudo configure-mig --mig=14,14,14,14     # non-interactive
 
 It writes /mnt/<pool>/.config/nvidia-gpu/mig.conf, runs the MIG service,
-and walks you through assigning MIG devices to your TrueNAS apps.
+then assigns MIG devices to catalog apps, or on TrueNAS 25.10.8+ and 27 prints the
+settings for a custom app (catalog apps can't use a MIG device there).
 EOF
 else
     echo "=== Install completed with errors — see FAIL lines above ==="
