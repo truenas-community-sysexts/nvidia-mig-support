@@ -46,3 +46,7 @@ sudo docker exec <container> nvidia-smi -L
 ## When the UUID changes
 
 MIG UUIDs stay the same across reboots and driver changes. They change when you change the MIG layout. After that, put the new UUID in the compose file: nothing updates custom apps for you.
+
+## Before uninstalling
+
+`uninstall-nvidia-mig` stops catalog apps that use a MIG device, but not custom apps. Stop those first, and remove the MIG UUID from their compose files: the device no longer exists once MIG is off.

@@ -2,6 +2,10 @@
 
 Notable changes to nvidia-mig-support, organized by area. Starts from the post-dual-sysext refactor baseline; per-release changelog entries land here going forward.
 
+## Fix: configure-mig could leave docker, and every app, stopped
+
+`configure-mig` turns the apps' NVIDIA setting off and on to free the GPU. That starts docker twice within seconds, and TrueNAS limits how often docker may start, so systemd could refuse the second start (`start-limit-hit`). The script reported success with every app down. It now waits until docker is up and stays up, clears the limit and starts docker again if it was refused, and exits with an error and the recovery commands if docker still isn't running.
+
 ## MIG devices are for custom apps on TrueNAS 27 and 25.10.8+ (#111)
 
 From 25.10.8 and 27.0.0-RC.1 on, TrueNAS replaces the GPU UUID of a catalog app with the full card's every time the app is saved (NAS-142006, meant for replaced cards). `configure-mig` assignments were dropped while TrueNAS reported success, and the app ran without CUDA.
