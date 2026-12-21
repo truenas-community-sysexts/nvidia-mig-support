@@ -2,6 +2,14 @@
 
 Notable changes to nvidia-mig-support, organized by area. Starts from the post-dual-sysext refactor baseline; per-release changelog entries land here going forward.
 
+## Warn when the GPU looks like it is in graphics mode (#68)
+
+Workstation and Max-Q Edition cards ship in graphics mode, and MIG can't be enabled until they are switched to compute mode once with `displaymodeselector`. Nothing checked for it, so the first sign was `configure-mig` failing after it had already stopped the GPU apps.
+
+- `install-mig-sysext.sh` (install and `--check`) and `configure-mig` now warn when MIG is off and every NVIDIA GPU is a VGA controller (PCI class `0x0300`), and point at the setup steps. `configure-mig` warns before it stops any app.
+- It is a warning only: no `nvidia-smi` query reports the mode, and NVIDIA doesn't document the PCI class as a sign of it.
+- The switch itself stays manual. NVIDIA distributes the tool behind an approval form and warns that misuse can permanently damage the card.
+
 ## Fix: the "Open hardware tests" link lists both labels
 
 When nothing is approved for a box's train, `get.sh` and `install-mig-sysext.sh` link the open hardware tests. The link used `preview-hardware-test` on any BETA or RC box, but a 27 RC is on the stable 27 train, whose issue carries `hardware-test`, so the link showed nothing. It now searches both labels.

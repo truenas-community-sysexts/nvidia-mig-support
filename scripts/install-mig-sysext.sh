@@ -380,6 +380,29 @@ resolve_persist_dir() {
 }
 
 # --- Read-only check mode ---
+# True when every NVIDIA GPU looks like it is still in graphics mode and none
+# has MIG enabled. Workstation and Max-Q Edition cards ship that way, and MIG
+# can't be enabled until displaymodeselector switches them to compute mode.
+# No nvidia-smi query reports the mode, so this reads the PCI class: 0x0300 is a
+# VGA controller, 0x0302 (seen on a switched card) a 3D controller. It is a hint,
+# so callers only warn. Duplicated verbatim in install-mig-sysext.sh and
+# configure-mig.sh; keep the copies in sync.
+gpu_in_graphics_mode() {
+    local sysfs="${1:-/sys/bus/pci/devices}" smi="${2:-/usr/bin/nvidia-smi}"
+    local dev class modes found=false
+    for dev in "$sysfs"/*; do
+        [ "$(cat "$dev/vendor" 2>/dev/null)" = "0x10de" ] || continue
+        class=$(cat "$dev/class" 2>/dev/null || true)
+        case "$class" in
+            0x0300*) found=true ;;
+            0x0302*) return 1 ;;
+        esac
+    done
+    $found || return 1
+    modes=$("$smi" --query-gpu=mig.mode.current --format=csv,noheader 2>/dev/null || true)
+    ! grep -q '^Enabled' <<< "$modes"
+}
+
 do_check() {
     local pass=0 warn=0 fail=0
     local mark_ok="OK" mark_warn="--" mark_fail="!!"
@@ -432,6 +455,12 @@ do_check() {
     else
         record_fail "Kernel module 'nvidia' not loaded" \
             "reboot — a fresh install can't load a new module while the old one is in use"
+    fi
+
+    # Display mode: only reported when it looks wrong.
+    if gpu_in_graphics_mode; then
+        record_warn "GPU looks like it is in graphics mode (PCI class VGA); MIG needs compute mode" \
+            "Workstation and Max-Q Edition cards: see docs/architecture.md, Workstation Edition one-time setup"
     fi
 
     # MIG sysext file on persist dir
@@ -652,6 +681,19 @@ else
         $FORCE || exit 1
         echo "       --force given, continuing anyway." >&2
     fi
+fi
+
+# --- Pre-flight: compute mode (warning only) ---
+if gpu_in_graphics_mode; then
+    echo "" >&2
+    echo "WARN: the NVIDIA GPU looks like it is in graphics mode (PCI class VGA)." >&2
+    echo "      Workstation and Max-Q Edition cards need a one-time switch to compute" >&2
+    echo "      mode before MIG can be enabled. That turns off the card's video outputs," >&2
+    echo "      so make sure you have SSH access first. Steps:" >&2
+    echo "        docs/architecture.md (Workstation Edition one-time setup) in" >&2
+    echo "        https://github.com/truenas-community-sysexts/nvidia-mig-support" >&2
+    echo "      GPUs without MIG support (GeForce, for example) can't be switched." >&2
+    echo "" >&2
 fi
 
 # --- Resolve persist dir + ensure it exists ---

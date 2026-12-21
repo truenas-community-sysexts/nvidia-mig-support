@@ -8,7 +8,9 @@ The NVIDIA driver itself is a separate project: [nvidia-driver-support](https://
 
 NVIDIA Workstation Edition cards (RTX PRO 6000 included) ship in **graphics mode** by default. MIG requires **compute mode**. The mode is **stored in GPU firmware**: once switched, it persists across reboots, driver swaps, and OS reinstalls. You only do this once per physical card.
 
-If `nvidia-smi -mig 1` fails on a Workstation Edition card with a permission-style error, you need `displaymodeselector`. NVIDIA distributes it separately from the driver:
+The installer, its `--check`, and `configure-mig` warn when the card looks like it is still in graphics mode: MIG is off and every NVIDIA GPU is a VGA controller on the PCI bus. To look yourself, run `lspci -nn -d 10de:`. A card in graphics mode shows `VGA compatible controller [0300]`; a card switched to compute mode shows `3D controller [0302]`. NVIDIA doesn't document this, so it is only a warning and never stops the install.
+
+If you see the warning on a Workstation or Max-Q Edition card, or `nvidia-smi -mig 1` fails with a permission-style error, you need `displaymodeselector`. NVIDIA distributes it separately from the driver:
 
 1. Download "DisplayModeSelector Tool" from the [NVIDIA developer portal](https://developer.nvidia.com/displaymodeselector) (free account required, approval usually immediate)
 2. Extract: `tar xzf DisplayModeSelector-*.tar.gz`
