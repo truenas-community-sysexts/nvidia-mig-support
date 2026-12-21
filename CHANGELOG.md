@@ -2,6 +2,22 @@
 
 Notable changes to nvidia-mig-support, organized by area. Starts from the post-dual-sysext refactor baseline; per-release changelog entries land here going forward.
 
+## MIG devices are for custom apps on TrueNAS 27 and 25.10.8+ (#111)
+
+From 25.10.8 and 27.0.0-RC.1 on, TrueNAS replaces the GPU UUID of a catalog app with the full card's every time the app is saved (NAS-142006, meant for replaced cards). `configure-mig` assignments were dropped while TrueNAS reported success, and the app ran without CUDA.
+
+- **`configure-mig` checks the TrueNAS version.** On those versions it creates the MIG instances as before, skips assigning catalog apps, and prints the compose settings for a custom app with a real UUID. Older versions keep the assignment prompts. New page: `docs/custom-apps.md`.
+- **Apps stopped to free the GPU are started again.** They stayed stopped when assignment was skipped or cancelled, or when an app was not assigned a device.
+- **The boot-time app remap is removed from `nvidia-mig-setup`.** It ran before docker, so it never saw an app, and on the versions above a working one would have moved apps to the full card. MIG UUIDs only change with the layout. The wait for middleware that came before it is gone too.
+
+## Warn when the GPU looks like it is in graphics mode (#68)
+
+Workstation and Max-Q Edition cards ship in graphics mode, and MIG can't be enabled until they are switched to compute mode once with `displaymodeselector`. Nothing checked for it, so the first sign was `configure-mig` failing after it had already stopped the GPU apps.
+
+- `install-mig-sysext.sh` (install and `--check`) and `configure-mig` now warn when MIG is off and every NVIDIA GPU is a VGA controller (PCI class `0x0300`), and point at the setup steps. `configure-mig` warns before it stops any app.
+- It is a warning only: no `nvidia-smi` query reports the mode, and NVIDIA doesn't document the PCI class as a sign of it.
+- The switch itself stays manual. NVIDIA distributes the tool behind an approval form and warns that misuse can permanently damage the card.
+
 ## Fix: the "Open hardware tests" link lists both labels
 
 When nothing is approved for a box's train, `get.sh` and `install-mig-sysext.sh` link the open hardware tests. The link used `preview-hardware-test` on any BETA or RC box, but a 27 RC is on the stable 27 train, whose issue carries `hardware-test`, so the link showed nothing. It now searches both labels.

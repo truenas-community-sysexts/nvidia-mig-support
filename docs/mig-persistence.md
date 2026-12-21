@@ -37,13 +37,9 @@ The unit is `Type=oneshot RemainAfterExit=yes`. `ExecStart=/usr/bin/nvidia-mig-s
 2. Reads `MIG_PROFILES` from `/mnt/<pool>/.config/nvidia-gpu/mig.conf` (glob, so any pool name works).
 3. Enables MIG mode if not enabled (`nvidia-smi -mig 1`).
 4. Destroys any existing MIG instances, then creates new ones from the profile list.
-5. Enumerates the new MIG UUIDs via `nvidia-smi -L`.
-6. Polls up to 120 s for TrueNAS middleware to be ready (`midclt call system.ready`). During PREINIT it never is: `system.ready` turns true only after boot finishes, so at boot this poll runs to its limit.
-7. Looks up the NVIDIA GPU's PCI slot via `midclt call app.gpu_choices`.
-8. Walks `midclt call app.query` to move apps pinned to another MIG UUID onto the first MIG instance's UUID. This does not run at boot today: `app.query` returns no apps while docker is stopped, and docker starts only after this unit.
-9. Always exits 0, so it never blocks boot.
+5. Always exits 0, so it never blocks boot.
 
-MIG UUIDs are **deterministic** on Blackwell: same GPU + same profile config in same order produces bit-identical UUIDs across reboots, driver swaps, and host power cycles. So apps pinned to MIG UUIDs keep working across reboots without a remap. After you change the MIG layout, the old UUIDs are gone: reassign apps with `configure-mig` (it walks through app assignment unless given `--skip-app-mapping`) or in the TrueNAS UI.
+MIG UUIDs are **deterministic** on Blackwell: same GPU + same profile config in same order produces bit-identical UUIDs across reboots, driver swaps, and host power cycles. So apps pinned to MIG UUIDs keep working across reboots, and the service never touches app settings. After you change the MIG layout, the old UUIDs are gone: put the new UUID in each custom app's compose file ([custom-apps.md](custom-apps.md)), or, on TrueNAS versions that can assign MIG devices to catalog apps, reassign them with `configure-mig`.
 
 ## Persistent storage layout
 
@@ -70,21 +66,20 @@ The installer and `configure-mig` pick the pool in this order: an existing `.con
    nvidia-mig.raw if an upgrade wiped them, then
    systemctl start nvidia-mig-setup.service
 6. nvidia-mig-setup polls until `nvidia-smi -L` succeeds, reads mig.conf
-7. MIG mode enable + instance creation, then the middleware-ready
-   poll, which runs to its 120 s limit during PREINIT
+7. MIG mode enable + instance creation
 8. docker.service starts (ordered after nvidia-mig-setup.service) →
    instances exist, so containers claim MIG UUIDs cleanly
 ```
 
-nvidia-mig-setup runs for at least 120 s on every boot, because the middleware-ready poll never succeeds during PREINIT. The driver wait (up to 60 s) and instance creation come on top. The PREINIT entry is registered with a 300 s timeout.
+The driver wait is limited to 60 s and instance creation takes a few seconds. The PREINIT entry is registered with a 300 s timeout.
 
 ### Why docker.service is ordered after MIG setup
 
 Step 8 is **not** incidental ordering. It's enforced by `Before=docker.service` in `nvidia-mig-setup.service` (the same convention the sibling `hailo-load.service` / `coral-load.service` use). MIG instances don't survive a reboot (table above), and TrueNAS apps default to `restart=unless-stopped`, so dockerd would otherwise restart GPU/MIG containers in parallel with (and typically *before*) instance creation at step 7. A container that restarts before its MIG device exists crashes at task creation (`failed to get device handle from UUID: Not Found`). The ordering makes dockerd wait, so the `unless-stopped` restart lands on devices that already exist.
 
-**Tradeoff:** because docker now waits for the whole `nvidia-mig-setup.service` to exit, including its middleware-ready poll, *all* app startup (GPU or not) is delayed until MIG setup finishes, and that poll runs its full 120 s on every boot. A future optimization is to split instance creation (no middleware dependency) from app remap and gate docker on only the former; for now correctness is preferred over boot speed.
+**Tradeoff:** because docker now waits for the whole `nvidia-mig-setup.service` to exit, *all* app startup (GPU or not) is delayed until MIG setup finishes: a few seconds normally, up to about a minute if the driver never responds.
 
-**Deadlock-safe:** instance creation (step 7's first half) happens *before* the middleware poll, and the poll times out and proceeds rather than blocking. So even if middleware readiness transitively depended on docker, `nvidia-mig-setup` still exits and releases docker.
+**Deadlock-safe:** `nvidia-mig-setup` never calls the middleware, its only wait is limited, and it always exits 0, so it always releases docker.
 
 **Why the sysext-delivered ordering is loaded before docker (not too late):** `systemd-sysext.service` is guaranteed to finish before `basic.target` (per `systemd-sysext(8)`), so the merged `nvidia-mig-setup.service` is present before any regular service initializes. `EXTENSION_RELOAD_MANAGER=1` (set in the sysext's `extension-release`) reloads PID 1 after the merge, so the `Before=docker.service` edge is registered. `docker.service` is a regular, `DefaultDependencies=yes` service ordered after `basic.target`, so it starts only once both have happened. The ordering is in effect every boot, with no `/etc` copy required. (This is proven in production by the sibling `hailo-load.service` / `coral-load.service`, which appear in `docker.service`'s resolved `After=` via the identical mechanism.)
 

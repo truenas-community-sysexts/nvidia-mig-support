@@ -4,6 +4,8 @@ NVIDIA MIG (Multi-Instance GPU) tooling for TrueNAS hosts running an **RTX PRO 6
 
 If you don't know what NVIDIA MIG is then you don't need this sysext. MIG partitions the GPU into multiple isolated instances. It is not vGPU: it can only be used with containers. This release only supports TrueNAS apps (the docker service).
 
+> **On TrueNAS 27, and 25.10.8 and later, only custom apps can use a MIG device.** Catalog apps are always given the full card there. See [docs/custom-apps.md](docs/custom-apps.md).
+
 > **The driver is a separate project.** This repo installs *only* the MIG tooling. To run a newer/specific NVIDIA driver than TrueNAS ships, install it first with [**nvidia-driver-support**](https://github.com/truenas-community-sysexts/nvidia-driver-support), then add MIG on top.
 
 ## Getting Started
@@ -83,7 +85,7 @@ sudo configure-mig --mig=14,14,14,14        # non-interactive: 4× 1g.24gb
 sudo configure-mig --mig=14,14,14,14 --skip-app-mapping
 ```
 
-It validates your profile list (slice budget, instance caps, `+me.all` / OFA conflicts), writes `mig.conf` to persistent storage, restarts the MIG service to create the instances, then walks you through assigning each MIG device to a TrueNAS app. See [docs/mig-profiles.md](docs/mig-profiles.md) for the full profile reference.
+It validates your profile list (slice budget, instance caps, `+me.all` / OFA conflicts), writes `mig.conf` to persistent storage, and restarts the MIG service to create the instances. On TrueNAS 27, and 25.10.8 and later, it then prints the compose settings for a custom app ([docs/custom-apps.md](docs/custom-apps.md)); on older versions it walks you through assigning each MIG device to a catalog app. See [docs/mig-profiles.md](docs/mig-profiles.md) for the full profile reference.
 
 ## Verify or preview an install
 
@@ -145,7 +147,7 @@ All scripts support `--help`. The install script bundles `configure-mig` and `un
 | --- | --- | --- |
 | [`get.sh`](get.sh) | The one-liner entry point | Picks the newest release approved for this box's TrueNAS train and runs that release's installer (or, with `--uninstall`, its uninstaller). `--release=TAG` pins one. |
 | `install-mig-sysext.sh` | Setting up MIG on a host | Downloads `nvidia-mig.raw`, deploys it next to the driver sysext, registers the MIG PREINIT entry. No reboot. |
-| `configure-mig` (bundled in the sysext) | After install, and any time you want to change the MIG layout | Validates your MIG profile string, writes `mig.conf`, restarts the MIG service, then walks you through assigning each MIG device to a TrueNAS app. |
+| `configure-mig` (bundled in the sysext) | After install, and any time you want to change the MIG layout | Validates your MIG profile string, writes `mig.conf`, restarts the MIG service, then prints the settings for a custom app (TrueNAS 27, 25.10.8+) or walks you through assigning devices to catalog apps (older versions). |
 | `uninstall-nvidia-mig` (bundled in the sysext) | Removing the MIG layer | Tears down MIG runtime state if active, removes the symlink, re-merges the sysext, deregisters the MIG PREINIT. No reboot. Driver untouched. |
 
 ## License
@@ -156,6 +158,7 @@ This repo is MIT-licensed (see [LICENSE](LICENSE)) and redistributes **no** NVID
 
 - [docs/architecture.md](docs/architecture.md): what's inside the sysext, the PREINIT activation flow, `displaymodeselector` one-time setup
 - [docs/mig-persistence.md](docs/mig-persistence.md): how MIG state survives reboots and TrueNAS updates
+- [docs/custom-apps.md](docs/custom-apps.md): using a MIG device in a custom app, and why catalog apps can't on current TrueNAS
 - [docs/mig-profiles.md](docs/mig-profiles.md): full NVIDIA profile reference for RTX PRO 6000 Blackwell with engine counts
 - [docs/troubleshooting.md](docs/troubleshooting.md): common failure modes and what to do about them
 - [docs/build-ci-notes.md](docs/build-ci-notes.md): release tagging and build CI

@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Configure MIG layout + map MIG devices to TrueNAS apps.
 #
+# TrueNAS 25.10.8+ and 27 can't assign a MIG device to a catalog app. There
+# this creates the instances and prints the settings for a custom app instead.
+#
 # Runs after install-mig-sysext.sh (no reboot needed). By the time
 # configure-mig.sh runs, /usr/bin/nvidia-smi must work and middleware must
 # be up.
@@ -24,7 +27,8 @@
 #
 # Writes /mnt/<pool>/.config/nvidia-gpu/mig.conf and triggers
 # nvidia-mig-setup.service to create the MIG instances now.
-# Then offers an interactive loop to map MIG devices to TrueNAS apps.
+# Then, where TrueNAS supports it, offers an interactive loop to map MIG
+# devices to catalog apps.
 
 set -euo pipefail
 
@@ -39,7 +43,7 @@ for arg in "$@"; do
         --pool=*) POOL_NAME="${arg#*=}" ;;
         --persist-path=*) PERSIST_PATH="${arg#*=}" ;;
         --skip-app-mapping) SKIP_APP_MAPPING=true ;;
-        -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown arg: $arg" >&2; exit 2 ;;
     esac
 done
@@ -49,6 +53,65 @@ done
 # ─────────────────────────────────────────────────────────────────────────────
 # Helpers (defined before any call site)
 # ─────────────────────────────────────────────────────────────────────────────
+
+# True when this TrueNAS version stores the MIG UUID it is given for a catalog
+# app. From 25.10.8 and 27.0.0-RC.1 on, middleware replaces it with the full
+# card's UUID on every save (NAS-142006) and still reports success, so only a
+# custom app can use a MIG device there. The 26 betas keep it. An unreadable
+# version counts as not storing it: the custom-app route works everywhere.
+catalog_apps_keep_mig_uuid() {
+    local v="$1" major rest minor patch
+    major="${v%%.*}"
+    case "$major" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$major" -lt 27 ] || return 1
+    [ "$major" -eq 25 ] || return 0
+    rest="${v#*.}"; minor="${rest%%[!0-9]*}"
+    [ "$minor" = "10" ] || return 0
+    rest="${rest#"$minor"}"; rest="${rest#.}"; patch="${rest%%[!0-9]*}"
+    [ "${patch:-0}" -lt 8 ]
+}
+
+# Compose settings that give a custom app one MIG device.
+print_custom_app_help() {
+    cat <<EOF
+=== Use a MIG device in a custom app ===
+
+This TrueNAS version can't assign a MIG device to a catalog app: it replaces
+the MIG UUID with the full card's on every save, and the full card can't run
+CUDA while MIG is on. Use a custom app instead (Apps > Discover Apps > menu >
+Install via YAML, or Portainer) and put the MIG UUID in its compose file:
+
+    services:
+      myapp:
+        environment:
+          CUDA_VISIBLE_DEVICES: $1
+        deploy:
+          resources:
+            reservations:
+              devices:
+                - driver: nvidia
+                  device_ids: ["$1"]
+                  capabilities: [gpu]
+
+That is device [1]; use the UUID of the device you want. The UUIDs stay the
+same across reboots until you change the MIG layout. See docs/custom-apps.md.
+EOF
+}
+
+# Start the apps the GPU drain stopped, except the ones named as arguments
+# (the assignment loop restarts those itself).
+restart_stopped_apps() {
+    local app skip
+    for app in "${STOPPED_APPS[@]+"${STOPPED_APPS[@]}"}"; do
+        for skip in "$@"; do [ "$app" = "$skip" ] && continue 2; done
+        if run_with_elapsed_capture "  Starting $app" midclt call -j app.start "$app"; then
+            echo "  Starting $app... OK (${ELAPSED}s)"
+        else
+            echo "  Starting $app... WARN (${ELAPSED}s): $CAPTURED_OUT"
+        fi
+    done
+    STOPPED_APPS=()
+}
 
 # Returns 0 if the comma-separated profile list is plausibly valid, 1 otherwise.
 # Catches the cheap-to-check foot-guns:
@@ -319,6 +382,29 @@ fi
 resolve_persist_dir || exit 1
 mkdir -p "$PERSIST_DIR"
 
+# True when every NVIDIA GPU looks like it is still in graphics mode and none
+# has MIG enabled. Workstation and Max-Q Edition cards ship that way, and MIG
+# can't be enabled until displaymodeselector switches them to compute mode.
+# No nvidia-smi query reports the mode, so this reads the PCI class: 0x0300 is a
+# VGA controller, 0x0302 (seen on a switched card) a 3D controller. It is a hint,
+# so callers only warn. Duplicated verbatim in install-mig-sysext.sh and
+# configure-mig.sh; keep the copies in sync.
+gpu_in_graphics_mode() {
+    local sysfs="${1:-/sys/bus/pci/devices}" smi="${2:-/usr/bin/nvidia-smi}"
+    local dev class modes found=false
+    for dev in "$sysfs"/*; do
+        [ "$(cat "$dev/vendor" 2>/dev/null)" = "0x10de" ] || continue
+        class=$(cat "$dev/class" 2>/dev/null || true)
+        case "$class" in
+            0x0300*) found=true ;;
+            0x0302*) return 1 ;;
+        esac
+    done
+    $found || return 1
+    modes=$("$smi" --query-gpu=mig.mode.current --format=csv,noheader 2>/dev/null || true)
+    ! grep -q '^Enabled' <<< "$modes"
+}
+
 # --- Pre-flight ---
 [ -x /usr/bin/nvidia-smi ] || { echo "ERROR: /usr/bin/nvidia-smi missing (sysext not merged?)" >&2; exit 1; }
 
@@ -357,6 +443,31 @@ else
 fi
 
 [ -x /usr/bin/nvidia-mig-setup ] || { echo "ERROR: /usr/bin/nvidia-mig-setup missing — run install-{mig,nvidia}-sysext.sh first." >&2; exit 1; }
+
+# Before any app is stopped, so there is still time to cancel.
+if gpu_in_graphics_mode; then
+    echo "" >&2
+    echo "WARN: the NVIDIA GPU looks like it is in graphics mode (PCI class VGA)." >&2
+    echo "      Workstation and Max-Q Edition cards need a one-time switch to compute" >&2
+    echo "      mode before MIG can be enabled. That turns off the card's video outputs," >&2
+    echo "      so make sure you have SSH access first. Steps:" >&2
+    echo "        docs/architecture.md (Workstation Edition one-time setup) in" >&2
+    echo "        https://github.com/truenas-community-sysexts/nvidia-mig-support" >&2
+    echo "      GPUs without MIG support (GeForce, for example) can't be switched." >&2
+    echo "" >&2
+fi
+
+# --- Can catalog apps use a MIG device on this TrueNAS version? ---
+TRUENAS_VERSION=$(midclt call system.info 2>/dev/null \
+    | python3 -c 'import sys,json; print(json.load(sys.stdin)["version"])' 2>/dev/null || true)
+CATALOG_MIG=true
+if ! catalog_apps_keep_mig_uuid "$TRUENAS_VERSION"; then
+    CATALOG_MIG=false
+    echo ""
+    echo "NOTE: TrueNAS ${TRUENAS_VERSION:-(version unknown)} can't assign MIG devices to catalog apps, only to"
+    echo "      custom apps. The MIG instances are created as usual, and the custom-app"
+    echo "      settings are printed at the end."
+fi
 
 # --- Wait for the TrueNAS app service to stabilize ---
 #
@@ -523,6 +634,7 @@ try:
 except Exception:
     pass" 2>/dev/null || true)
 
+STOPPED_APPS=()   # apps we stopped that were running, restarted before exit
 GPU_APPS_INFO=""  # name|state lines for apps bound to a *currently-valid* UUID
 if [ -n "$ALL_APPS" ]; then
     while IFS= read -r line; do
@@ -574,6 +686,7 @@ else
             echo "  $app: state=$state — no container to stop"
             continue
         fi
+        STOPPED_APPS+=("$app")
         if run_with_elapsed_capture "  Stopping $app" midclt call -j app.stop "$app"; then
             echo "  Stopping $app... OK (${ELAPSED}s)"
         else
@@ -766,7 +879,7 @@ if [ "${#PROFILE_ARRAY[@]}" -ne "${#MIG_UUIDS[@]}" ]; then
     exit 1
 fi
 
-if $SKIP_APP_MAPPING || [ "${APP_COUNT:-0}" -eq 0 ]; then
+if $SKIP_APP_MAPPING || ! $CATALOG_MIG || [ "${APP_COUNT:-0}" -eq 0 ]; then
     echo ""
     echo "=== MIG Devices ==="
     for i in "${!MIG_UUIDS[@]}"; do
@@ -778,8 +891,24 @@ if $SKIP_APP_MAPPING || [ "${APP_COUNT:-0}" -eq 0 ]; then
             "${MIG_UUIDS[$i]}"
     done
     echo ""
-    echo "Skipping app↔MIG mapping (no apps found or --skip-app-mapping given)."
-    echo "Assign in TrueNAS UI or via midclt call app.update."
+    if [ "${#STOPPED_APPS[@]}" -gt 0 ]; then
+        echo "Restarting the apps that were stopped to free the GPU..."
+        restart_stopped_apps
+        echo ""
+    fi
+    if ! $CATALOG_MIG; then
+        if [ -n "$GPU_APPS_INFO" ]; then
+            echo "These catalog apps are assigned the full card, so they have no CUDA while MIG is on:"
+            while IFS='|' read -r gapp _; do
+                [ -z "$gapp" ] || echo "  $gapp"
+            done <<<"$GPU_APPS_INFO"
+            echo ""
+        fi
+        print_custom_app_help "${MIG_UUIDS[0]}"
+    else
+        echo "Skipping app↔MIG mapping (no apps found or --skip-app-mapping given)."
+        echo "Run configure-mig without --skip-app-mapping to assign devices to apps."
+    fi
     exit 0
 fi
 
@@ -916,7 +1045,9 @@ while true; do
 done
 
 if [ "${#STAGED_APP[@]}" -eq 0 ]; then
-    echo ""; echo "No assignments staged. Done."
+    echo ""; echo "No assignments staged."
+    restart_stopped_apps
+    echo "Done."
     exit 0
 fi
 
@@ -929,7 +1060,7 @@ done
 printf "\nApply? [Y/n] "
 read -r confirm </dev/tty || confirm="y"
 case "$confirm" in
-    [nN]*) echo "Discarded."; exit 0 ;;
+    [nN]*) echo "Discarded."; restart_stopped_apps; exit 0 ;;
 esac
 
 # --- Apply via midclt: stop → update → restore-to-original-state, per app ---
@@ -1079,6 +1210,9 @@ print(json.dumps({"values": values}))
         echo "    Leaving stopped (was not running originally)"
     fi
 done
+
+# Apps stopped to free the GPU but not assigned a device above.
+restart_stopped_apps "${STAGED_APP[@]}"
 
 echo ""
 echo "=== Done ==="

@@ -8,7 +8,9 @@ The NVIDIA driver itself is a separate project: [nvidia-driver-support](https://
 
 NVIDIA Workstation Edition cards (RTX PRO 6000 included) ship in **graphics mode** by default. MIG requires **compute mode**. The mode is **stored in GPU firmware**: once switched, it persists across reboots, driver swaps, and OS reinstalls. You only do this once per physical card.
 
-If `nvidia-smi -mig 1` fails on a Workstation Edition card with a permission-style error, you need `displaymodeselector`. NVIDIA distributes it separately from the driver:
+The installer, its `--check`, and `configure-mig` warn when the card looks like it is still in graphics mode: MIG is off and every NVIDIA GPU is a VGA controller on the PCI bus. To look yourself, run `lspci -nn -d 10de:`. A card in graphics mode shows `VGA compatible controller [0300]`; a card switched to compute mode shows `3D controller [0302]`. NVIDIA doesn't document this, so it is only a warning and never stops the install.
+
+If you see the warning on a Workstation or Max-Q Edition card, or `nvidia-smi -mig 1` fails with a permission-style error, you need `displaymodeselector`. NVIDIA distributes it separately from the driver:
 
 1. Download "DisplayModeSelector Tool" from the [NVIDIA developer portal](https://developer.nvidia.com/displaymodeselector) (free account required, approval usually immediate)
 2. Extract: `tar xzf DisplayModeSelector-*.tar.gz`
@@ -104,7 +106,7 @@ The working pattern is TrueNAS's middleware-driven PREINIT mechanism:
 
 `nvidia-mig-setup.service` is `Type=oneshot RemainAfterExit=yes`: once started this boot, `systemctl start` is a no-op. `configure-mig` uses `systemctl restart` when it needs to re-apply a new `mig.conf`.
 
-The PREINIT starts the MIG service early, but the **ordering that actually prevents the boot race** is `Before=docker.service` declared in `nvidia-mig-setup.service` (the same convention the sibling `hailo-load.service` / `coral-load.service` use). Without it, dockerd starts in parallel and its `restart=unless-stopped` policy recreates GPU/MIG containers *before* the instances exist, and they crash at task creation with `failed to get device handle from UUID: Not Found`. MIG instances do **not** survive a reboot, so this race is hit on every boot, not just driver swaps. It's deadlock-safe: `nvidia-mig-setup` creates the instances before its bounded (120 s) middleware wait and never blocks boot, so it always exits and releases docker. See [troubleshooting.md](troubleshooting.md) and [mig-persistence.md](mig-persistence.md).
+The PREINIT starts the MIG service early, but the **ordering that actually prevents the boot race** is `Before=docker.service` declared in `nvidia-mig-setup.service` (the same convention the sibling `hailo-load.service` / `coral-load.service` use). Without it, dockerd starts in parallel and its `restart=unless-stopped` policy recreates GPU/MIG containers *before* the instances exist, and they crash at task creation with `failed to get device handle from UUID: Not Found`. MIG instances do **not** survive a reboot, so this race is hit on every boot, not just driver swaps. It's deadlock-safe: `nvidia-mig-setup` never calls the middleware and its driver wait is bounded (60 s), so it always exits and releases docker. See [troubleshooting.md](troubleshooting.md) and [mig-persistence.md](mig-persistence.md).
 
 The driver's own persistence (surviving a TrueNAS update that wipes `/usr`) is handled by nvidia-driver-support's PREINIT when a custom driver is installed; the stock driver needs none. Either way it's independent of the MIG PREINIT: `nvidia-mig-setup` waits for the driver to become responsive (`nvidia-smi -L` succeeds), so firing order doesn't matter.
 

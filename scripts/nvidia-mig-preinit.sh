@@ -77,8 +77,7 @@ fi
 
 # ── Hand off to the setup service ────────────────────────────────────────────
 # It waits for the NVIDIA driver, enables MIG mode and recreates instances from
-# the persisted mig.conf. Its app remap does not run this early (issue #111).
-# It is bounded and always exits 0.
+# the persisted mig.conf. It is bounded and always exits 0.
 if ! systemctl cat nvidia-mig-setup.service >/dev/null 2>&1; then
     log "WARN: nvidia-mig-setup.service not visible after merge — the MIG sysext may not be merged"
     log "Done"
