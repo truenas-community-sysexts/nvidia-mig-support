@@ -2,6 +2,10 @@
 
 Notable changes to nvidia-mig-support, organized by area. Starts from the post-dual-sysext refactor baseline; per-release changelog entries land here going forward.
 
+## Docker waits for the boot scripts
+
+- **Docker waits for the boot scripts, for at most 60 seconds** (truenas-community-sysexts/.github#26). TrueNAS starts Docker while PREINIT scripts still run. Merging a sysext at boot takes the files of all merged sysexts away for a moment, and a container that starts just then can fail ("no such file or directory") and stay down. The PREINIT script now makes `docker.service` wait until all PREINIT scripts are done. After 60 seconds Docker starts regardless, so a stuck script cannot keep apps down.
+
 ## Fix: configure-mig could leave docker, and every app, stopped
 
 `configure-mig` turns the apps' NVIDIA setting off and on to free the GPU. That starts docker twice within seconds, and TrueNAS limits how often docker may start, so systemd could refuse the second start (`start-limit-hit`). The script reported success with every app down. It now waits until docker is up and stays up, clears the limit and starts docker again if it was refused, and exits with an error and the recovery commands if docker still isn't running.
