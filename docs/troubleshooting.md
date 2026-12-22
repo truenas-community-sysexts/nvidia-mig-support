@@ -192,3 +192,18 @@ If you genuinely want to try MIG on an older driver, bypass the gate:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/truenas-community-sysexts/nvidia-mig-support/main/get.sh | sudo bash -s -- --force
 ```
+
+## An app is down after a reboot: `no such file or directory`
+
+`sudo docker inspect <container> --format '{{.State.Error}}'` names a file under `/usr`, often
+one of NVIDIA's. The container started while a boot script was merging a sysext, which takes the
+files of all merged sysexts away for a moment. Start it again from the Apps UI or with
+`sudo docker start <container>`.
+
+Current releases make Docker wait for the boot scripts, for at most 60 seconds. Every installed
+sysext from this org does this for all of them, so one up-to-date sysext is enough, as long as
+its boot script runs before Docker starts. To see whether Docker waited on this boot:
+
+```bash
+systemctl show docker.service -p ExecStartPre   # names ix-preinit.service
+```
