@@ -112,7 +112,8 @@ cat "$CALLS"
 
 class Contract(unittest.TestCase):
     def test_no_catalog_assignment_before_the_version_gate_exits(self):
-        self.assertLess(TEXT.index("! $CATALOG_MIG ||"), TEXT.index("midclt call -j app.update"))
+        self.assertLess(TEXT.index("! $CATALOG_MIG ||"), TEXT.index(
+            'run_with_elapsed_capture "    Applying GPU config" app_update'))
 
     def test_boot_script_never_calls_middleware(self):
         self.assertNotIn("midclt", SETUP.read_text())
