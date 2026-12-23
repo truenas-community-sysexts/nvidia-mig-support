@@ -252,24 +252,131 @@ run_with_elapsed_capture() {
     # Like run_with_elapsed but captures combined stdout+stderr into
     # CAPTURED_OUT (so the caller can echo error text on failure).
     local label="$1"; shift
-    local start outfile ticker_pid rc
+    local start outfile ticker_pid command_pid rc old_int old_term
     start=$(date +%s)
-    outfile=$(mktemp)
+    CAPTURED_OUT=""
+    outfile=$(mktemp) || { CAPTURED_OUT="Could not create capture file"; return 1; }
+    old_int=$(trap -p INT)
+    old_term=$(trap -p TERM)
+    trap 'stop_capture 130' INT
+    trap 'stop_capture 143' TERM
     (
         while sleep 1; do
             printf "\r%s... %ds" "$label" "$(($(date +%s) - start))"
         done
     ) &
     ticker_pid=$!
-    "$@" >"$outfile" 2>&1
-    rc=$?
-    kill "$ticker_pid" 2>/dev/null
-    wait "$ticker_pid" 2>/dev/null
+    "$@" >"$outfile" 2>&1 &
+    command_pid=$!
+    if wait "$command_pid"; then rc=0; else rc=$?; fi
+    kill "$ticker_pid" 2>/dev/null || true
+    wait "$ticker_pid" 2>/dev/null || true
     ELAPSED=$(($(date +%s) - start))
-    CAPTURED_OUT=$(cat "$outfile")
-    rm -f "$outfile"
+    if ! CAPTURED_OUT=$(cat "$outfile"); then
+        [ "$rc" -ne 0 ] || rc=1
+    fi
+    if ! rm -f "$outfile"; then
+        CAPTURED_OUT+=" Could not remove capture file"
+        [ "$rc" -ne 0 ] || rc=1
+    fi
+    trap - INT TERM
+    if [ -n "$old_int" ]; then eval "$old_int"; fi
+    if [ -n "$old_term" ]; then eval "$old_term"; fi
     printf "\r%80s\r" ""
     return $rc
+}
+
+# Uses the active wrapper's local variables. Signals terminate the assignment
+# loop; stopping a local client does not cancel a submitted middleware job.
+stop_capture() {
+    local status="$1"
+    trap '' INT TERM
+    if [ -n "${command_pid:-}" ]; then
+        kill -TERM "$command_pid" 2>/dev/null || true
+        wait "$command_pid" 2>/dev/null || true
+    fi
+    if [ -n "${ticker_pid:-}" ]; then
+        kill "$ticker_pid" 2>/dev/null || true
+        wait "$ticker_pid" 2>/dev/null || true
+    fi
+    rm -f "$outfile" || echo "WARN: could not remove capture file" >&2
+    exit "$status"
+}
+
+# Keep app config out of exec arguments and environment strings: affected
+# sudo log_subcmds rejects strings of 4096 bytes or more. 25.10 midclt cannot
+# read a JSON argument from stdin. SIGKILL and power loss cannot be cleaned up.
+app_update() {
+    # The capture wrapper already runs us in a background shell. A second
+    # subshell here would orphan the client when that shell receives TERM.
+    local app="$1" payload="$2" file="" client_pid="" rc saved_int saved_term
+    saved_int=$(trap -p INT)
+    saved_term=$(trap -p TERM)
+    cleanup_app_update() {
+        local status="$1"
+        trap '' INT TERM
+        if [ -n "$client_pid" ]; then
+            kill -TERM "$client_pid" 2>/dev/null || true
+            wait "$client_pid" 2>/dev/null || true
+        fi
+        if [ -n "$file" ] && ! rm -f "$file"; then
+            echo "ERROR: could not remove app payload file" >&2
+            [ "$status" -ne 0 ] || status=1
+        fi
+        trap - INT TERM
+        if [ -n "$saved_int" ]; then eval "$saved_int"; fi
+        if [ -n "$saved_term" ]; then eval "$saved_term"; fi
+        return "$status"
+    }
+    trap 'cleanup_app_update 130; exit 130' INT
+    trap 'cleanup_app_update 143; exit 143' TERM
+    if ! file=$(mktemp); then
+        cleanup_app_update 1
+        return 1
+    fi
+    if ! builtin printf '%s' "$payload" >"$file"; then
+        cleanup_app_update 1
+        return 1
+    fi
+    /usr/bin/python3 - "$app" "$file" <<'PY' &
+import json
+import sys
+
+try:
+    from truenas_api_client import Client, ClientException
+except ImportError:
+    sys.exit('ERROR: system Python cannot import truenas_api_client')
+
+try:
+    with open(sys.argv[2], encoding='utf-8') as stream:
+        payload = json.load(stream)
+    if not isinstance(payload, dict) or not isinstance(payload.get('values'), dict):
+        raise ValueError('expected an object containing values')
+except (OSError, ValueError):
+    sys.exit('ERROR: could not read a valid app update payload')
+
+try:
+    with Client() as client:
+        client.call('app.update', sys.argv[1], payload, job=True)
+except ClientException as error:
+    # ValidationErrors formats field-specific details through __str__.
+    print(str(error), file=sys.stderr)
+    sys.exit(1)
+except Exception as error:
+    # Do not dump request data or a traceback containing config values.
+    print(f'ERROR: middleware client failed ({type(error).__name__})', file=sys.stderr)
+    sys.exit(1)
+PY
+    client_pid=$!
+    if wait "$client_pid"; then rc=0; else rc=$?; fi
+    client_pid=""
+    cleanup_app_update "$rc"
+}
+
+restore_running_app() {
+    if ! midclt call -j app.start "$1" >/dev/null; then
+        echo "    Starting... WARN: could not restore originally running app $1" >&2
+    fi
 }
 
 profile_label() {
@@ -496,6 +603,17 @@ if ! catalog_apps_keep_mig_uuid "$TRUENAS_VERSION"; then
     echo "NOTE: TrueNAS ${TRUENAS_VERSION:-(version unknown)} can't assign MIG devices to catalog apps, only to"
     echo "      custom apps. The MIG instances are created as usual, and the custom-app"
     echo "      settings are printed at the end."
+fi
+
+# Only the catalog-assignment route needs the Python middleware client.
+if $CATALOG_MIG && ! $SKIP_APP_MAPPING; then
+    /usr/bin/python3 - <<'PY' || exit 1
+import sys
+try:
+    from truenas_api_client import Client, ClientException
+except ImportError:
+    sys.exit('ERROR: system Python cannot import truenas_api_client; app mapping unavailable')
+PY
 fi
 
 # --- Wait for the TrueNAS app service to stabilize ---
@@ -1100,15 +1218,15 @@ case "$confirm" in
     [nN]*) echo "Discarded."; restart_stopped_apps; exit 0 ;;
 esac
 
-# --- Apply via midclt: stop → update → restore-to-original-state, per app ---
+# --- Apply through middleware: stop, update, restore original state ---
 # Stop before update because app.update implicitly runs `compose up
 # --force-recreate`. Against an already-running container that can fail
 # with a "container name already in use" conflict, after which middleware
 # silently rolls back the config change (app.get_instance then returns
 # gpus: null even though the job reported SUCCESS). See agents.md.
-# Use `midclt call -j` so the call waits for the underlying job and
-# propagates its exit status. Capture stderr (instead of >/dev/null'ing
-# it) so a real failure surfaces to the user.
+# Use `midclt call -j` for stop/start and the Python client with job=True for
+# updates so each call waits for its job and reports failure. Capture stderr
+# so a real failure surfaces to the user.
 #
 # Record original state first so a stopped app stays stopped after we
 # apply its GPU config — don't unexpectedly start an app the user chose
@@ -1141,14 +1259,6 @@ except: print('')" 2>/dev/null)
     was_running=false
     [ "$orig_state" = "RUNNING" ] && was_running=true
 
-    if $was_running; then
-        if run_with_elapsed_capture "    Stopping" midclt call -j app.stop "$app"; then
-            echo "    Stopping... OK (${ELAPSED}s)"
-        else
-            echo "    Stopping... WARN (continuing, ${ELAPSED}s): $CAPTURED_OUT"
-        fi
-    fi
-
     # Build the payload with python3 (slot and uuid passed as argv) instead of
     # interpolating into a JSON string literal, to avoid quoting/escaping bugs.
     #
@@ -1176,8 +1286,12 @@ except: print('')" 2>/dev/null)
     # send that ENTIRE top-level group back (with stale CUDA_VISIBLE_DEVICES
     # replaced). resources gets the same read-modify-write treatment so its
     # limits (and any other sub-keys) aren't re-defaulted either.
-    cur_config=$(midclt call app.config "$app" 2>/dev/null || echo '{}')
-    payload=$(printf '%s' "$cur_config" | python3 -c '
+    if ! cur_config=$(midclt call app.config "$app"); then
+        echo "    Reading app config... FAILED (no update sent)" >&2
+        if $was_running; then restore_running_app "$app"; fi
+        continue
+    fi
+    if ! payload=$(printf '%s' "$cur_config" | python3 -c '
 import json, sys
 cfg = json.load(sys.stdin)
 slot, uuid = sys.argv[1], sys.argv[2]
@@ -1223,8 +1337,19 @@ else:
                      "(only needed if you run this app privileged)\n")
 
 print(json.dumps({"values": values}))
-' "$PCI_SLOT" "${STAGED_UUID[$i]}")
-    if run_with_elapsed_capture "    Applying GPU config" midclt call -j app.update "$app" "$payload"; then
+' "$PCI_SLOT" "${STAGED_UUID[$i]}"); then
+        echo "    Preparing GPU config... FAILED (no update sent)" >&2
+        if $was_running; then restore_running_app "$app"; fi
+        continue
+    fi
+    if $was_running; then
+        if run_with_elapsed_capture "    Stopping" midclt call -j app.stop "$app"; then
+            echo "    Stopping... OK (${ELAPSED}s)"
+        else
+            echo "    Stopping... WARN (continuing, ${ELAPSED}s): $CAPTURED_OUT"
+        fi
+    fi
+    if run_with_elapsed_capture "    Applying GPU config" app_update "$app" "$payload"; then
         echo "    Applying GPU config... OK (${ELAPSED}s)"
     else
         echo "    Applying GPU config... FAILED (${ELAPSED}s):"
@@ -1232,7 +1357,7 @@ print(json.dumps({"values": values}))
         # Restore the app to its original state on failure — only start it
         # back up if it was actually running before we touched it.
         if $was_running; then
-            midclt call -j app.start "$app" >/dev/null 2>&1 || true
+            restore_running_app "$app"
         fi
         continue
     fi
