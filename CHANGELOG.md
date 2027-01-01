@@ -2,6 +2,10 @@
 
 Notable changes to nvidia-mig-support, organized by area. Starts from the post-dual-sysext refactor baseline; per-release changelog entries land here going forward.
 
+## Fix: large app configs under sudo
+
+`configure-mig` sends app updates through the system Python middleware client using a private temporary file. Large config groups no longer become command arguments that affected sudo logging rejects. Failed config reads and payload preparation stop before updating the app, and interrupted updates clean up local temporary files. Where catalog mapping is supported and enabled, a missing system client is reported before MIG changes begin.
+
 ## Docker waits for the boot scripts
 
 - **Docker waits for the boot scripts, for at most 60 seconds** (truenas-community-sysexts/.github#26). TrueNAS starts Docker while PREINIT scripts still run. Merging a sysext at boot takes the files of all merged sysexts away for a moment, and a container that starts just then can fail ("no such file or directory") and stay down. The PREINIT script now makes `docker.service` wait until all PREINIT scripts are done. After 60 seconds Docker starts regardless, so a stuck script cannot keep apps down.
